@@ -14,8 +14,10 @@ Interceptor port, whose 68000 core and blitter logic are used here.
 - `src/main.cpp` – SDL2 front end, options, scripted input, disk copy saving;
   `src/menu.hpp`, `src/settings.hpp` – the port's menu and its settings.
 - `src/game/locate.*` finds the game's code, `controls.*` injects analog input.
-- `src/game/scene.*` – reads the 3D scene out of the running game and tracks
-  which pixels are 2D overlay; `src/gl/renderer.*` draws both with OpenGL.
+- `src/game/world.*` – loads the track's model from the game's lists;
+  `scene.*` reads camera, cars and smoke of each picture and tracks which pixels
+  are 2D overlay; `timeline.*` interpolates; `car_model.*`; `track.hpp`.
+  `src/gl/renderer.*` draws it all with OpenGL.
 - `docs/graphics.md` – the game's 3D graphics: formats, routines, addresses.
 - `docs/game.md` – what is known about the disk and the game code.
 

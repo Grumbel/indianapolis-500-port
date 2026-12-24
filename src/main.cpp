@@ -5,6 +5,7 @@
 #include "amiga/machine.hpp"
 #include "game/controls.hpp"
 #include "game/scene.hpp"
+#include "game/timeline.hpp"
 #include "gl/renderer.hpp"
 #include "keymap.hpp"
 #include "menu.hpp"
@@ -291,18 +292,31 @@ public:
 
   void frame(const uint32_t*, const int16_t* audio, size_t n) override {
     wav_.add(audio, n);
+    if (scene_) {
+      if (const game::Scene* s = gl::displayed_scene(m_, *scene_)) timeline_.show(s->snapshot);
+      timeline_.advance(1 / m_.frames_per_second());
+    }
     if (opt_.headless) return;
     present();
     pace(audio, n);
   }
 
 private:
-  void present() {
+  // More than one if the display is at least twice as fast as the Amiga's.
+  int pictures_per_frame() const {
+    SDL_DisplayMode mode;
+    if (SDL_GetCurrentDisplayMode(std::max(SDL_GetWindowDisplayIndex(win_), 0), &mode)) return 1;
+    return std::clamp(int(mode.refresh_rate / m_.frames_per_second() + 0.1), 1, 4);
+  }
+
+  // `ahead`: seconds after the emulated frame, for faster displays.
+  void present(double ahead = 0) {
     if (gl_) {
       int w = 0, h = 0;
       SDL_GL_GetDrawableSize(win_, &w, &h);
       gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
-      gl_->draw(m_, *scene_, w, h, settings_.new_view);
+      const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
+      gl_->draw(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look(), w, h);
       SDL_GL_SwapWindow(win_);
       return;
     }
@@ -316,6 +330,8 @@ private:
     }
     SDL_RenderPresent(ren_);
   }
+
+  gl::Look look() const { return {settings_.haze, settings_.shadows != 0}; }
 
   // ---- menu ---------------------------------------------------------------
 
@@ -372,6 +388,9 @@ private:
     MenuPage page{"GRAPHICS", {}};
     if (gl_) {
       page.items.push_back(choice("3D view", settings_.new_view, {{0, "original"}, {1, "OpenGL"}}));
+      page.items.push_back(choice("Motion", settings_.smooth, {{0, "15 pictures per second"}, {1, "smooth"}}));
+      page.items.push_back(choice("Haze in the distance", settings_.haze, {{0, "off"}, {1, "light"}, {2, "strong"}}));
+      page.items.push_back(choice("Shadows of cars", settings_.shadows, {{0, "off"}, {1, "on"}}));
     } else {
       page.items.push_back({.text = "3D view", .value = [] { return std::string("original (no OpenGL)"); }});
     }
@@ -441,6 +460,7 @@ private:
     const std::string error = read_state(path, m_, store_.checksum());
     if (!error.empty()) return error;
     if (scene_) scene_->reset();
+    timeline_.clear();
     for (bool& held : held_) held = false;
     return "";
   }
@@ -473,8 +493,16 @@ private:
     }
     next_frame_ += Uint64(length * freq);
     Uint64 now = SDL_GetPerformanceCounter();
-    if (now < next_frame_) SDL_Delay(Uint32(double(next_frame_ - now) / freq * 1000));
-    else if (double(now - next_frame_) > freq * 0.1) next_frame_ = now;  // too slow: do not catch up
+    if (now > next_frame_ + Uint64(freq * 0.1)) next_frame_ = now;  // too slow: do not catch up
+    const int pictures = gl_ && settings_.smooth && settings_.new_view && !timeline_.empty() ? pictures_per_frame() : 1;
+    const Uint64 due = next_frame_;
+    for (int i = 1; i <= pictures; ++i) {
+      const double left = length * (pictures - i) / pictures;
+      now = SDL_GetPerformanceCounter();
+      const double wait = double(Sint64(due - now)) / freq - left;
+      if (wait > 0) SDL_Delay(Uint32(wait * 1000));
+      if (i < pictures && wait > 0) present(length - left);  // none if it is late already
+    }
   }
 
   void set_grab(bool on) {
@@ -670,7 +698,8 @@ private:
         if (!gl_) { bad_script(e); return; }
         const int w = 320 * opt_.scale, h = 240 * opt_.scale;
         gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
-        if (!write_ppm(arg(0), gl_->picture(m_, *scene_, w, h), w, h, 1))
+        const game::Snapshot now = timeline_.at(arg(1) == "smooth");
+        if (!write_ppm(arg(0), gl_->picture(m_, *scene_, timeline_.empty() ? nullptr : &now, look(), w, h), w, h, 1))
           fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
       } else if (e.cmd == "pad") {
         auto value = [&arg](size_t i) { return float(std::atof(arg(i).c_str())); };
@@ -723,6 +752,7 @@ private:
   SDL_GLContext context_ = nullptr;
   std::unique_ptr<game::SceneCapture> scene_;
   std::unique_ptr<gl::Renderer> gl_;
+  game::Timeline timeline_;
   bool use_gl_ = false;
   SDL_AudioDeviceID audio_ = 0;
   SDL_GameController* pad_ = nullptr;

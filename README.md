@@ -37,7 +37,11 @@ runs at 8 times the speed of an Amiga 500 unless changed in the menu or with
 ### OpenGL
 
 The 3D view is drawn with OpenGL 3.3 at the resolution of the window, with
-antialiasing (`--msaa N`). Cockpit, mirrors, text and menus stay as they are.
+antialiasing (`--msaa N`), from a model of the whole track that is read from the
+game's data. Motion is smooth, although the game itself makes only 15 steps per
+second; cars are 3D models with shadows, and haze shows how far away things
+are. All of this can be changed under "Graphics" in the menu (F12). Cockpit,
+mirrors, text and menus stay as they are.
 Alt+G switches between this and the original's picture; `--no-opengl` does
 without OpenGL.
 [docs/graphics.md](docs/graphics.md) describes how the original draws and how

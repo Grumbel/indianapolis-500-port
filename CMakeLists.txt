@@ -31,9 +31,12 @@ target_link_libraries(amiga PUBLIC ZLIB::ZLIB)
 target_compile_options(amiga PRIVATE -Wall -Wextra)
 
 add_library(game STATIC
+  src/game/car_model.cpp
   src/game/controls.cpp
   src/game/locate.cpp
-  src/game/scene.cpp)
+  src/game/scene.cpp
+  src/game/timeline.cpp
+  src/game/world.cpp)
 target_link_libraries(game PUBLIC amiga)
 target_compile_options(game PRIVATE -Wall -Wextra)
 
@@ -51,4 +54,8 @@ if(BUILD_TESTING)
   add_executable(floppy_test tests/floppy_test.cpp)
   target_link_libraries(floppy_test PRIVATE amiga)
   add_test(NAME floppy COMMAND floppy_test)
+
+  add_executable(motion_test tests/motion_test.cpp)
+  target_link_libraries(motion_test PRIVATE game)
+  add_test(NAME motion COMMAND motion_test)
 endif()

@@ -1,6 +1,6 @@
 # The 3D graphics
 
-How the game draws its 3D view, and how `--opengl` replaces that. Addresses
+How the game draws its 3D view, and how the port's OpenGL renderer replaces it. Addresses
 are those of the game code as loaded by the emulated machine (1 MB chip RAM,
 hunk at about `$88xxx`–`$b5xxx`), found with the `ram` and `profile` script
 commands. The code is relocatable; `src/game/scene.cpp` looks for the point
@@ -34,7 +34,8 @@ Registers with a fixed meaning: `a4` = `$9ca78`, base of the 16 bit offsets in
 the lists (also of the handlers); `a3` = `$80002`, table of transformed points;
 `a5` = `$8471a`, table of coordinates.
 
-- World: 16 bit integers, z up. One lap is `$9ab0` units.
+- World: 16 bit integers, z up, 6 units per foot (2 inches each).
+- Angles: 65536 = full circle; heading 0 is +x, a quarter turn is −y.
 - Camera: position `$93a26` (3 words), matrix `$93a36` (3 words forward, right,
   up for each world axis, 2.14 fixed point). "Up" is multiplied by `$44d1`/`$2000`
   = 2.15 for the projection. If the pitch exceeds `$d48`, all is halved
@@ -91,22 +92,68 @@ lines, and left and right column per line. Colors 12 and 9 are the team's.
 Columns go through the scaling table; column 0 is the center, line 62 the
 middle of the view. `$9531e` does the same for the mirrors.
 
+## The world
+
+The track is one true-scale 3D model of the Indianapolis Motor Speedway:
+2.5 miles, all four turns, no repeated or moving pieces of scenery.
+
+- x runs along the main straight, y from the infield (0) to the outside, so the
+  main straight is at positive y. Main and back straight: x ±9900 (3300 ft),
+  short chutes: y ±1980 (660 ft), turns: quarter circles around (±9900, ±1980).
+- Cars are placed by position along the lap (0–`$9ab0`, one step is 2 units,
+  decreasing while driving) and lateral distance from the inner edge, radius
+  4742 in the turns. `$ab17e` turns that into x, y; `track_point()` in
+  `src/game/track.hpp` does the same in floating point.
+- Banking: beyond a lateral distance of 252 the ground rises by 0.1595 (9°),
+  eased over the first and last 660 positions of each turn (`$91e7a`).
+- The outer wall is 15 units high (2.5 ft); the driver's eyes and the reference
+  point of the cars are also 15 above the ground.
+- Fence posts: `$9ca78`+`$315a`, 120 pairs of points (upper edge of the wall,
+  top of the post), one per 330 positions for the whole lap.
+- Scenery lists: `$9e24a`, `$9e27c`, `$9e2ae`, `$9e2e0` have a list for each of 20
+  sections of the track; `$9d4a2`…`$9df8a` have the ground and walls per
+  section and detail level.
+
+### How real is it?
+
+All static things and all positions are real 3D. These are tricks that only
+work on a flat screen, and what the renderer does instead:
+
+| Original | Here |
+|---|---|
+| No depth buffer; hand-made lists give the drawing order for each section, and leave out what is not visible from the track | everything at once, with a depth buffer |
+| Cars are pictures from 16 or 32 directions | a new 3D model in the team's colors |
+| The ground is one infinite color; banking is only visible in the wall's shape, below which is a triangle fan to a point under the ground | a banked surface |
+| The crowd is a pattern fixed to the screen | the same pattern on the stands, 8 units per pixel |
+| Walls far away become a zigzag line between their upper and lower edge | a thin line along the edge |
+| Trees and smoke have every other pixel missing | half transparent |
+| Pit crews are flat figures facing the track | the same |
+| Clouds and horizon are infinitely far | the same |
+
 ## The OpenGL renderer
 
-`--opengl` leaves the game alone, it draws its own picture as before:
+The emulated game is left alone, it draws its own picture as before.
 
-- `game::SceneCapture` is called when the CPU enters one of the handlers
-  above. It reads the list, transforms the points in floating point with the
-  game's camera and stores triangles in the original order (no depth buffer).
-- Meanwhile it follows all writes to the screen buffers. The blitter tells which
-  bits of a word do not depend on the previous contents. Those written outside
-  of the handlers are cockpit, text or menus and stay on top.
-- `gl::Renderer` draws the scene that belongs to the buffer on display, and on
-  top of it the emulated screen where the 3D view was not visible. Screens
-  without a scene are shown unchanged.
+- `game::load_world` reads the lists above once, when the first 3D picture is
+  drawn, into one model for the whole track.
+- `game::SceneCapture` is called when the CPU reaches the camera setup. It reads
+  the camera's position and angles and all cars into a `Snapshot`. Smoke and
+  flying parts are added when the handlers for moving points are called.
+- It also follows all writes to the screen buffers. The blitter tells which bits
+  of a word do not depend on the previous contents. Those written outside of
+  the handlers are cockpit, text or menus and stay on top.
+- `game::Timeline` moves between the snapshots. The simulation makes 15 steps
+  per second, which also limits the original's pictures; the scene is shown
+  1.3 steps (about 90 ms) late, so that there is a next one to move towards.
+  Cuts between cameras are recognized by the distance.
+- `gl::Renderer` draws the model with a camera computed in floating point from
+  the angles, then the emulated screen where it is on top. Screens without a
+  scene are shown unchanged.
+- Order: sky, ground, banking and markings by painter's order, then cars and
+  scenery with a depth buffer (32 bit, reversed), trees and smoke last.
 - Colors are palette indices until the last step, looked up per screen line,
   since the copper may change them.
+- Haze mixes the sky's color in with distance; a soft shadow lies below each
+  car. Both are not in the original.
 
-Differences on purpose: dither becomes transparency; thin polygons are widened
-to at least 0.8 pixels; cars use a picture from a somewhat shorter distance,
-with smoothed edges. The mirrors are still the original's.
+The mirrors are still the original's.

@@ -1,0 +1,78 @@
+// SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The whole track as one 3D model, built from the game's display lists in
+// memory (docs/graphics.md, "The world").
+#pragma once
+
+#include "amiga/machine.hpp"
+#include "game/track.hpp"
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace game {
+
+enum class Surface : uint8_t {
+  Plain,       // palette color
+  Crowd,       // + pattern 0-2: textured with the grandstands' pattern
+  Ground,      // the infinite plane z = 0
+  Sky,
+  Shadow,      // soft dark patch; u and v run from -1 to 1
+  Disc,        // smoke: u and v run from -1 to 1
+};
+
+struct Style {
+  uint8_t color = 0;  // palette index
+  uint8_t alpha = 255;
+  Surface surface = Surface::Plain;
+  uint8_t shade = 255;  // brightness
+};
+
+// Triangles of world points, or of lines and discs that the renderer expands.
+struct Vertex {
+  Vec3 at;
+  float w = 1;               // 0: at is a direction, infinitely far away
+  Vec3 other;                // line: the other end; disc: offset to the right and up
+  float side = 0;            // line: half the width in lores pixels, signed
+  float u = 0, v = 0;
+  float layer = 0;           // of two surfaces in the same place the higher one is seen
+  float range = 0;           // not drawn farther away than this, if not 0
+  Style style;
+  uint8_t kind = 0;          // 0 = triangle, 1 = line, 2 = disc
+  uint8_t pattern = 0, pad[2] = {};
+};
+
+class Mesh {
+public:
+  std::vector<Vertex> vertices;
+  float layer = 0, range = 0;
+
+  void triangle(Vec3 a, Vec3 b, Vec3 c, Style style);
+  void polygon(const std::vector<Vec3>& points, Style style, float w = 1);
+  void crowd(const std::vector<Vec3>& points, int pattern);
+  void line(Vec3 a, Vec3 b, Style style, float width = 1, float w = 1);
+  void disc(Vec3 center, float radius, Style style);
+  void quad(const Vec3 (&corners)[4], Style style);  // with u and v from -1 to 1
+
+private:
+  void add(const Vertex& v) { vertices.push_back(v); vertices.back().layer = layer; vertices.back().range = range; }
+};
+
+constexpr int CROWD_W = 320, CROWD_H = 9, CROWDS = 3;
+
+struct World {
+  Mesh sky;     // infinitely far
+  Mesh ground;  // flat, in painter's order, without depth
+  Mesh banking;   // in the turns, lies on the ground and has depth
+  Mesh markings;  // painted on both, without depth
+  Mesh solid;   // everything that stands, needs a depth buffer
+  Mesh trees;   // see-through
+  std::array<std::array<uint8_t, CROWD_W * CROWD_H>, CROWDS> crowd{};  // palette indices
+};
+
+// `delta` is from find_game().
+World load_world(const amiga::Machine& machine, uint32_t delta);
+
+}  // namespace game
