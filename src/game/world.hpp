@@ -19,7 +19,6 @@ enum class Surface : uint8_t {
   Crowd,       // + pattern 0-2: textured with the grandstands' pattern
   Ground,      // the infinite plane z = 0
   Sky,
-  Shadow,      // soft dark patch; u and v run from -1 to 1
   Disc,        // smoke: u and v run from -1 to 1
 };
 
@@ -54,7 +53,6 @@ public:
   void crowd(const std::vector<Vec3>& points, int pattern);
   void line(Vec3 a, Vec3 b, Style style, float width = 1, float w = 1);
   void disc(Vec3 center, float radius, Style style);
-  void quad(const Vec3 (&corners)[4], Style style);  // with u and v from -1 to 1
 
 private:
   void add(const Vertex& v) { vertices.push_back(v); vertices.back().layer = layer; vertices.back().range = range; }

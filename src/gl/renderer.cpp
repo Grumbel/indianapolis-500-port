@@ -76,6 +76,8 @@ uniform float pixel;
 uniform mat3 car_axes;      // of the car drawn now
 uniform vec3 car_origin;
 uniform uvec2 car_color;
+uniform vec3 light;
+uniform bool car_shadow;
 out vec3 v_view;
 out vec2 v_uv;
 flat out uvec4 v_style;
@@ -96,7 +98,8 @@ void main() {
   if (kind.x == 3u) {
     position.xyz = car_origin + car_axes * at.xyz;
     if (color >= 16u) color = color == 16u ? car_color.x : car_color.y;
-    v_shade = 0.68 + 0.32 * max(dot(car_axes * other.xyz, normalize(vec3(0.35, 0.5, 1.0))), 0.0);
+    v_shade = 0.68 + 0.32 * max(dot(car_axes * other.xyz, light), 0.0);
+    if (car_shadow) v_shade = 0.0;
   }
   vec3 p = view(position.xyz, at.w);
   float layer = extra.z;
@@ -149,11 +152,7 @@ void main() {
   if (surface == 1u) c = texture(crowd, vec3(v_uv, float(v_pattern))).rgb;
   else if (surface == 2u) mist = 1.0 - exp(-max(eye_height, 1.0) / max(-rise, 1e-6) / haze_distance);
   else if (far > 5e4) mist = exp(-max(rise, 0.0) * 9.0);  // sky and clouds
-  else if (surface == 4u) {
-    vec2 d = smoothstep(vec2(1.0), vec2(0.45), abs(v_uv));
-    alpha *= d.x * d.y;
-    c = vec3(0.0);
-  } else if (surface == 5u && dot(v_uv, v_uv) > 1.0) discard;
+  else if (surface == 4u && dot(v_uv, v_uv) > 1.0) discard;
   if (v_extra.y > 0.0) alpha *= smoothstep(v_extra.y, v_extra.y * 0.7, far);
   if (alpha <= 0.0) discard;
   c *= v_shade;
@@ -356,8 +355,8 @@ void Renderer::upload_palette(const amiga::Machine& machine, const game::World& 
   f.GenerateMipmap(GL_TEXTURE_2D_ARRAY);
 }
 
-void Renderer::upload_moving(const game::Snapshot& snapshot, Look look) {
-  const game::Moving m = game::build_moving(snapshot, look.shadows);
+void Renderer::upload_moving(const game::Snapshot& snapshot) {
+  const game::Moving m = game::build_moving(snapshot);
   cars_ = snapshot.cars;
   std::vector<game::Vertex> all;
   auto add = [&all](const game::Mesh& mesh) {
@@ -365,7 +364,6 @@ void Renderer::upload_moving(const game::Snapshot& snapshot, Look look) {
     all.insert(all.end(), mesh.vertices.begin(), mesh.vertices.end());
     return r;
   };
-  shadows_ = add(m.shadows);
   moving_solid_ = add(m.solid);
   smoke_ = add(m.smoke);
   f.BindBuffer(GL_ARRAY_BUFFER, moving_.vbo);
@@ -382,6 +380,7 @@ void Renderer::draw_scene(const View& v, Look look) {
   vec("forward", v.forward);
   f.Uniform4f(at("edges"), v.left, v.right_edge, v.bottom, v.top);
   f.Uniform1f(at("pixel"), v.pixel);
+  vec("light", game::LIGHT);
   f.Uniform3f(at("zenith"), v.right.z, v.up.z, v.forward.z);
   f.Uniform1f(at("eye_height"), v.eye.z);
   // Bluish white like the sky near the horizon.
@@ -401,19 +400,26 @@ void Renderer::draw_scene(const View& v, Look look) {
   draw(banking_);
   f.Disable(GL_DEPTH_TEST);
   draw(markings_);
-  f.BindVertexArray(moving_.vao);
-  draw(shadows_);
-  f.Enable(GL_DEPTH_TEST);
-  draw(moving_solid_);
-  f.BindVertexArray(car_.vao);
-  const int axes = at("car_axes"), origin = at("car_origin"), color = at("car_color");
-  for (const game::Car& c : cars_) {
-    const game::Placement p = game::place(c);
+  const int axes = at("car_axes"), origin = at("car_origin"), color = at("car_color"), in_shadow = at("car_shadow");
+  auto draw_car = [&](const game::Placement& p) {
     const float m[9] = {p.forward.x, p.forward.y, p.forward.z, p.right.x, p.right.y, p.right.z, p.up.x, p.up.y, p.up.z};
     f.UniformMatrix3fv(axes, 1, GL_FALSE, m);
     f.Uniform3f(origin, p.origin.x, p.origin.y, p.origin.z);
-    f.Uniform2ui(color, c.color[0], c.color[1]);
     draw(car_range_);
+  };
+  if (look.shadows) {
+    f.BindVertexArray(car_.vao);
+    f.Uniform1i(in_shadow, 1);
+    for (const game::Car& c : cars_) draw_car(game::shadow(game::place(c)));
+    f.Uniform1i(in_shadow, 0);
+  }
+  f.BindVertexArray(moving_.vao);
+  f.Enable(GL_DEPTH_TEST);
+  draw(moving_solid_);
+  f.BindVertexArray(car_.vao);
+  for (const game::Car& c : cars_) {
+    f.Uniform2ui(color, c.color[0], c.color[1]);
+    draw_car(game::place(c));
   }
   f.BindVertexArray(world_.vao);
   draw(solid_);
@@ -470,7 +476,7 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
   if (scene) {
     upload_world(capture);
     upload_palette(machine, *capture.world());
-    upload_moving(*snapshot, look);
+    upload_moving(*snapshot);
     // OpenGL counts from the bottom; round outwards, the screen covers the rest.
     const int bottom = h * (amiga::FB_H - VIEW_TOP - VIEW_H) / amiga::FB_H;
     const int top = (h * (amiga::FB_H - VIEW_TOP) + amiga::FB_H - 1) / amiga::FB_H;

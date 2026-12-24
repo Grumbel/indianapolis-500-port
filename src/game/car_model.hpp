@@ -18,12 +18,16 @@ Mesh car_mesh();
 struct Placement { Vec3 origin, forward, right, up; };
 Placement place(const Car& car);
 
+// Direction to the sun.
+inline const Vec3 LIGHT = normalize({0.35f, 0.5f, 1});
+// The model pressed flat on the ground along the light: the car's shadow.
+Placement shadow(const Placement& car);
+
 // Everything else that moves.
 struct Moving {
-  Mesh shadows;  // of the cars; on the ground, below everything solid
-  Mesh solid;    // flying parts
+  Mesh solid;  // flying parts
   Mesh smoke;
 };
-Moving build_moving(const Snapshot& snapshot, bool shadows);
+Moving build_moving(const Snapshot& snapshot);
 
 }  // namespace game

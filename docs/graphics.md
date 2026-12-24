@@ -153,7 +153,7 @@ The emulated game is left alone, it draws its own picture as before.
   scenery with a depth buffer (32 bit, reversed), trees and smoke last.
 - Colors are palette indices until the last step, looked up per screen line,
   since the copper may change them.
-- Haze mixes the sky's color in with distance; a soft shadow lies below each
-  car. Both are not in the original.
+- Haze mixes the sky's color in with distance; each car casts a black shadow,
+  its model pressed flat on the track along the sunlight. Both are not in the original.
 
 The mirrors are still the original's.

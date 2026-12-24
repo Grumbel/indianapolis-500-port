@@ -73,17 +73,6 @@ void Mesh::disc(Vec3 center, float radius, Style style) {
   }
 }
 
-void Mesh::quad(const Vec3 (&p)[4], Style style) {
-  Vertex v;
-  v.style = style;
-  for (int i : {0, 1, 2, 2, 1, 3}) {
-    v.at = p[i];
-    v.u = i & 1 ? 1.0f : -1.0f;
-    v.v = i & 2 ? 1.0f : -1.0f;
-    add(v);
-  }
-}
-
 // ---- the game's lists -----------------------------------------------------
 
 namespace {

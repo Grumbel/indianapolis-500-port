@@ -53,7 +53,7 @@ private:
 
   void upload_world(const game::SceneCapture& capture);
   void upload_palette(const amiga::Machine& machine, const game::World& world);
-  void upload_moving(const game::Snapshot& snapshot, Look look);
+  void upload_moving(const game::Snapshot& snapshot);
   // Draws the scene to the current framebuffer, into the current viewport.
   void draw_scene(const View& view, Look look);
 
@@ -64,7 +64,7 @@ private:
   unsigned scene_program_ = 0, screen_program_ = 0, empty_vao_ = 0;
   Buffer world_, moving_, car_;
   Range sky_, ground_, banking_, markings_, solid_, trees_;       // in world_
-  Range shadows_, moving_solid_, smoke_;     // in moving_
+  Range moving_solid_, smoke_;               // in moving_
   Range car_range_;                          // in car_
   std::vector<game::Car> cars_;
   uint64_t world_serial_ = 0;

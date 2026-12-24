@@ -147,19 +147,15 @@ Mesh car_mesh() {
   return mesh;
 }
 
-static void add_car_shadow(Mesh& mesh, const Car& car) {
-  const Placement f = place(car);
-  Style s;
-  s.surface = Surface::Shadow;
-  s.alpha = 150;
-  auto at = [&f](float x, float y) { return f.origin + f.forward * x + f.right * y; };
-  mesh.quad({at(-48, -24), at(58, -24), at(-48, 24), at(58, 24)}, s);
+Placement shadow(const Placement& p) {
+  const float z = dot(LIGHT, p.up);
+  Placement s = p;
+  s.up = p.forward * (-dot(LIGHT, p.forward) / z) + p.right * (-dot(LIGHT, p.right) / z);
+  return s;
 }
 
-Moving build_moving(const Snapshot& snapshot, bool shadows) {
+Moving build_moving(const Snapshot& snapshot) {
   Moving m;
-  if (shadows)
-    for (const Car& c : snapshot.cars) add_car_shadow(m.shadows, c);
   std::vector<Vec3> points;
   for (const Effect& e : snapshot.effects) {
     points.clear();
