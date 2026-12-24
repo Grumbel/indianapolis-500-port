@@ -20,6 +20,8 @@ enum class Surface : uint8_t {
   Ground,      // the infinite plane z = 0
   Sky,
   Disc,        // smoke: u and v run from -1 to 1
+  Screen,      // the game's own picture: u and v in lores pixels
+  Glass,       // of the mirrors, the same
 };
 
 struct Style {

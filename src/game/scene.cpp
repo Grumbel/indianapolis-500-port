@@ -40,6 +40,7 @@ constexpr Hook HOOKS[] = {
 // Instructions whose operand is the address of a variable or table.
 enum : uint32_t {
   REF_BUFFER = 0x944BC,        // pointer to the screen being drawn
+  REF_STEERING = 0x895E6,
   REF_STATE = 0x88E5A,         // copy of the simulation's state; first word: steps since the last picture
   REF_COCKPIT = 0x88E00,       // flags of the picture; bit 0: driver's view
   REF_CARS = 0xA8FE0,          // the player's car, first of a linked list
@@ -125,6 +126,8 @@ void SceneCapture::begin_scene() {
   s->camera.heading = angle(int(c.d[3]));
   s->camera.pitch = angle(int(c.d[4]));
   s->camera.roll = angle(int(c.d[5]));
+  s->steering = angle(word(operand(REF_STEERING)));
+  for (uint32_t i = 0; i < 2; ++i) s->color[i] = m_.read8(operand(REF_CARS) + CAR_COLORS + i) & 15;
   read_cars(*s);
   current_->snapshot = std::move(s);
 

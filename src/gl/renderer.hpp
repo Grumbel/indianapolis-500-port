@@ -6,6 +6,7 @@
 #pragma once
 
 #include "amiga/machine.hpp"
+#include "game/car_model.hpp"
 #include "game/scene.hpp"
 #include "gl/view.hpp"
 
@@ -25,7 +26,8 @@ struct Look {
 
 // How things are arranged around the driver in a headset.
 struct Room {
-  float distance = 0.7f;  // of the cockpit, meters
+  float distance = 0.7f;  // of the game's screen, meters
+  bool car = true;        // the player's car in 3D instead of the original's picture of it
   bool level = false;     // the horizon stays level when the car tilts
 };
 
@@ -84,6 +86,8 @@ private:
   // Draws the scene to the current framebuffer, into the current viewport,
   // which is `width` pixels wide.
   void draw_scene(const View& view, Look look, int width);
+  // The player's car around `seat`, over everything. After draw_scene().
+  void draw_own_car(const View& seat, Look look);
 
   std::string error_;
   int samples_;
@@ -93,10 +97,15 @@ private:
   unsigned mirrors_tex_ = 0;
   int mirrors_w_ = 0, mirrors_h_ = 0;
   unsigned scene_program_ = 0, screen_program_ = 0, panel_program_ = 0, empty_vao_ = 0;
-  Buffer world_, moving_, car_;
+  Buffer world_, moving_, car_, own_;
   Range sky_, ground_, banking_, markings_, solid_, lines_, trees_;       // in world_
   Range moving_solid_, smoke_;               // in moving_
   Range car_range_;                          // in car_
+  Range own_body_, own_wheel_[2];            // in own_
+  bool in_car_ = false;                      // since prepare(): the original shows its cockpit
+  float steering_ = 0;
+  uint8_t own_color_[2] = {};
+  std::vector<game::Placement> own_shadow_;  // empty or one
   std::vector<game::Car> cars_;
   uint64_t world_serial_ = 0;
   unsigned screen_tex_ = 0, palette_tex_ = 0, crowd_tex_ = 0, menu_tex_ = 0;

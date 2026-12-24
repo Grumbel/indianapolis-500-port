@@ -49,6 +49,8 @@ struct Snapshot {
   uint64_t serial = 0;
   uint64_t tick = 0;     // simulation steps, 15 per second
   bool cockpit = false;  // seen by the driver, not a replay
+  float steering = 0;    // angle of the player's front wheels, positive to the left
+  uint8_t color[2] = {}; // of the player's car
   Camera camera;
   std::vector<Car> cars;
   std::vector<Effect> effects;

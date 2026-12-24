@@ -147,8 +147,9 @@ struct Vr::Impl {
   int w = 0, h = 0;
   std::string description;
 
-  // The driver's place in the reference space.
-  bool recenter = true;
+  // The driver's place in the reference space: where the runtime says, until
+  // the player wants another. Guessing it from the first poses does not work.
+  bool recenter = false;
   float seat_yaw = 0;
   game::Vec3 seat;
 
@@ -267,6 +268,12 @@ void Vr::Impl::poll() {
   XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
   while (xrPollEvent(instance, &event) == XR_SUCCESS) {
     if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) running = false;
+    if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING &&
+        reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event).referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
+      seat = {};  // recentered with the runtime's own means
+      seat_yaw = 0;
+      recenter = false;
+    }
     if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
       const auto& change = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
       if (change.state == XR_SESSION_STATE_READY) {
@@ -319,9 +326,7 @@ void Vr::Impl::locate(Eye eyes[2], bool tracked) {
     seat = middle;
     recenter = false;
   }
-  // Not further than half a meter: the car goes on without the driver.
   const game::Vec3 lean = tracked ? middle - seat : game::Vec3{};
-  const float keep = std::min(1.0f, 0.5f / std::max(length(lean), 1e-6f));
   const float c = std::cos(seat_yaw), s = std::sin(seat_yaw);
   // From the reference space to the seat, whose z is forward.
   auto turn = [c, s](game::Vec3 v) { return game::Vec3{c * v.x - s * v.z, v.y, -(s * v.x + c * v.z)}; };
@@ -331,7 +336,7 @@ void Vr::Impl::locate(Eye eyes[2], bool tracked) {
     e.right = turn(rotate(q, {1, 0, 0}));
     e.up = turn(rotate(q, {0, 1, 0}));
     e.forward = turn(rotate(q, {0, 0, -1}));
-    e.at = turn(lean * keep + (position(i) - middle));
+    e.at = turn(lean + (position(i) - middle));
     e.left = std::tan(views[i].fov.angleLeft);
     e.right_edge = std::tan(views[i].fov.angleRight);
     e.top = std::tan(views[i].fov.angleUp);

@@ -36,7 +36,8 @@ public:
   int width() const;
   int height() const;
 
-  // Where the head is now becomes the driver's place. Also done at the start.
+  // Where the head is now becomes the driver's place. Before that
+  // it is the origin of the runtime, looking to its front.
   void recenter();
 
 private:

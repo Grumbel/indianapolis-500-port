@@ -9,9 +9,12 @@ WiVRn. The window has to use X11 (GLX), or EGL with Monado and WiVRn. Linux only
 Controls are the same as without a headset; a gamepad works without the window
 having the focus, the keyboard does not. The controllers of the headset are not used.
 
-- **Recenter**: Ctrl+R, a press on the right stick, or Graphics in the menu. Also
-  done at the start. The driver's place is where the head is then.
-- **Cockpit distance**, 40 cm to 2 m, 70 cm at first (Graphics).
+- **Forward** is where the runtime says, and so is the driver's place. Nothing is recentered at the
+  start. Recentering in SteamVR works, and there is Ctrl+R, a press on the right stick, or
+  Graphics in the menu: the driver's place is where the head is then.
+- **Cockpit**: 3D, or the original's flat picture (Graphics).
+- **Screen distance**, 40 cm to 2 m, 70 cm at first (Graphics): of the lap information and
+  messages, and of the flat cockpit.
 - **Horizon**: tilts with the car (the banking is 9°), or stays level (Graphics), which some
   stomachs prefer.
 
@@ -21,13 +24,15 @@ having the focus, the keyboard does not. The controllers of the headset are not 
   (docs/graphics.md), once for each eye from its own place. Nothing in it is a flat trick,
   except the clouds and the pit crews, so depth is right at any distance. One meter is 19.685 units
   of the game; the distance of the eyes is the headset's.
-- The game's own screen (cockpit with its mirrors, lap information, text) is a flat picture in
-  front of the seat, transparent where the 3D view is. In directions it is
-  where the original has it, so the cockpit fits the road.
+- The player's car around the driver (`own_car` in `src/game/car_model.cpp`): the model of the other
+  cars in the player's colors, with an opened cockpit, whose inside is made up. The instruments are
+  the original's picture on a panel, so they work; the mirrors show the scene
+  behind; the front wheels steer. It is fixed to the seat and casts a shadow.
+- Lap information and messages: a flat picture in front of the seat, in the directions where the
+  original has them. With the flat cockpit it is the whole screen, transparent where the 3D view is.
 - Menus and everything without a 3D view: the screen, 2.4 m wide at 2 m.
 - The window shows the middle of the left eye's picture.
-- The head can move half a meter from the seat.
-- The own car has no body around the driver: looking down or back shows the track.
+- The driver has no body, and there is no steering wheel. The original does not show one either.
 
 ## How
 

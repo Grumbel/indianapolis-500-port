@@ -66,6 +66,8 @@ Snapshot interpolate(const Snapshot& a, const Snapshot& b, float t) {
   s.camera.pitch = mix_cyclic(a.camera.pitch, b.camera.pitch, t, 2 * PI);
   s.camera.roll = mix_cyclic(a.camera.roll, b.camera.roll, t, 2 * PI);
 
+  s.steering = a.steering + (b.steering - a.steering) * t;
+
   s.cars.clear();
   for (Car c : b.cars) {
     const auto from = std::find_if(a.cars.begin(), a.cars.end(), [&c](const Car& o) { return o.id == c.id; });

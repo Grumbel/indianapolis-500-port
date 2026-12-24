@@ -4,6 +4,7 @@
 #include "game/car_model.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace game {
@@ -106,6 +107,113 @@ Mesh car_mesh() {
   for (Vertex& v : b.mesh.vertices) v.kind = 3;
   b.mesh.smooth(0.9f);
   return b.mesh;
+}
+
+Vec3 front_wheel(int side) {
+  const Wheel& w = WHEELS[0];
+  return {w.x, (side ? 1.0f : -1.0f) * (w.inner + w.outer) / 2, w.radius};
+}
+
+OwnCar own_car() {
+  Builder b;
+  // What the original draws at a pixel of the screen, `depth` in front of the eyes.
+  auto textured = [&b](const std::vector<Vec3>& points, const std::vector<std::array<float, 2>>& pixels, Surface surface) {
+    Style style;
+    style.surface = surface;
+    const size_t first = b.mesh.vertices.size();
+    b.mesh.polygon(points, style);
+    size_t v = first;
+    for (size_t i = 2; i < points.size(); ++i)
+      for (size_t k : {size_t(0), i - 1, i}) {
+        b.mesh.vertices[v].u = pixels[k][0];
+        b.mesh.vertices[v++].v = pixels[k][1];
+      }
+  };
+  // The outline of the instrument panel in the original's picture. Its
+  // proportions fit the car: put where the cockpit ends, it is as wide as that.
+  constexpr float DEPTH = 12;
+  const std::vector<std::array<float, 2>> outline = {{160, 199}, {47, 199}, {41, 152}, {46, 148}, {60, 145}, {80, 139}, {110, 133.5f}, {140, 131},
+                                                     {180, 131}, {210, 133.5f}, {240, 139}, {260, 145}, {274, 148}, {279, 152}, {273, 199}};
+  std::vector<Vec3> panel;
+  for (auto [x, y] : outline)
+    panel.push_back({DRIVER.x + DEPTH, (x - 160) / 160 * DEPTH, DRIVER.z + (float(24) + 62.5f - y) * 0.0075f * DEPTH});
+  textured(panel, outline, Surface::Screen);
+
+  for (float s : {-1.0f, 1.0f}) {
+    const Vec3 nose{44.1f, 0, 0.5f}, cowl{22.8f, s * 2.6f, 11.4f}, belly{17.3f, s * 9, 0.6f}, shoulder{18.4f, s * 9.7f, 6.3f};
+    const Vec3 lip{19.2f, s * 3.5f, 11.2f}, bend{19.2f, s * 6.5f, 10.4f}, rim_front{19.2f, s * 9.3f, 9.1f}, rim{10, s * 7, 10}, rim_rear{1, s * 4.5f, 12.5f};
+    const Vec3 top_front{0.5f, s * 1.6f, 17.1f}, top_rear{-12.7f, s * 0.2f, 15.9f}, tail{-37.5f, 0, 5}, hip{-22.2f, s * 6.4f, 8.4f};
+    const Vec3 pod_front{17.1f, s * 16, 6.3f}, pod_front_low{18, s * 15.6f, 0};
+    const Vec3 pod_rear{-18.9f, s * 14, 8.9f}, pod_rear_low{-19.6f, s * 16, 1};
+    auto other = [](Vec3 v) { return Vec3{v.x, -v.y, v.z}; };
+
+    b.face({nose, cowl, shoulder}, MAIN);
+    b.face({nose, shoulder, belly}, MAIN);
+    b.face({nose, cowl, other(cowl)}, MAIN);
+    b.face({cowl, lip, other(lip), other(cowl)}, MAIN);
+    b.face({cowl, lip, bend}, MAIN);
+    b.face({cowl, bend, rim_front, shoulder}, MAIN);
+    b.face({rim_front, rim, shoulder}, MAIN);
+    b.face({rim, hip, shoulder}, MAIN);
+    b.face({rim, rim_rear, hip}, MAIN);
+    b.face({rim_rear, top_front, hip}, MAIN);
+    b.face({top_front, top_rear, hip}, MAIN);
+    b.face({top_rear, tail, hip}, MAIN);
+    b.face({top_front, top_rear, other(top_rear), other(top_front)}, MAIN);
+    b.face({top_rear, other(top_rear), tail}, MAIN);
+    b.face({pod_front, pod_front_low, pod_rear_low, pod_rear}, SECOND);
+    b.face({pod_front, pod_rear, hip, shoulder}, SECOND);
+    b.face({pod_front, pod_front_low, belly, shoulder}, GRAY);
+    b.face({pod_rear, pod_rear_low, tail}, GRAY);
+    b.face({pod_rear, tail, hip}, GRAY);
+
+    // Inside: walls, floor, the seat's back and a headrest.
+    const Vec3 floor_front{19.2f, s * 6, 1.5f}, floor{10, s * 5.5f, 1.5f}, floor_rear{2.5f, s * 4, 3};
+    b.face({rim_front, rim, floor, floor_front}, GRAY, 170);
+    b.face({rim, rim_rear, floor_rear, floor}, GRAY, 170);
+    b.face({floor_front, floor, other(floor), other(floor_front)}, GRAY, 90);
+    b.face({floor, floor_rear, other(floor_rear), other(floor)}, GRAY, 130);
+    b.face({rim_rear, floor_rear, other(floor_rear), other(rim_rear)}, GRAY, 130);
+    b.face({top_front, rim_rear, other(rim_rear), other(top_front)}, GRAY);
+    b.face({{19.1f, s * 9.2f, 9}, {19.1f, s * 6, 1.5f}, {19.1f, -s * 6, 1.5f}, {19.1f, -s * 9.2f, 9}}, BLACK);
+
+    const Vec3 wing_front{-29.4f, s * 10.9f, 16.4f}, wing_rear{-43.7f, s * 11, 15.4f}, wing_low{-43.7f, s * 11, 11.2f};
+    b.face({wing_front, wing_rear, other(wing_rear), other(wing_front)}, SECOND);
+    b.face({wing_front, wing_rear, wing_low}, SECOND);
+    b.face({{41.2f, s * 1.9f, 1.9f}, {39.6f, s * 1.5f, 4}, {36.9f, s * 14.8f, 2.9f}, {41, s * 15.7f, 1.8f}}, SECOND);
+    b.wheel(WHEELS[1], s);
+    // Front suspension: two flat arms.
+    const Vec3 hub = front_wheel(s > 0);
+    b.face({{29, s * 3, 6.5f}, {27.8f, s * 3.5f, 6.8f}, {25.3f, hub.y, 7.2f}, {26, hub.y, 7.2f}}, BLACK);
+    b.face({{23, s * 6, 7}, {22, s * 6.5f, 7}, {25, hub.y, 7.2f}, {25.7f, hub.y, 7.2f}}, BLACK);
+
+    // Mirrors on short arms, with the shape of the original's glass.
+    const float x = 18.4f, y0 = s * 9.6f, y1 = s * 14.6f, z0 = 9.9f, z1 = z0 + 5 * 18 / 40.0f, edge = 0.35f;
+    auto box = [&](float x0, float grow) { return std::array<Vec3, 4>{Vec3{x0, y0 - s * grow, z0 - grow}, {x0, y1 + s * grow, z0 - grow}, {x0, y1 + s * grow, z1 + grow}, {x0, y0 - s * grow, z1 + grow}}; };
+    const auto back = box(x + 1.6f, 0), front = box(x, edge);
+    b.face({back[0], back[1], back[2], back[3]}, MAIN);
+    for (size_t i = 0; i < 4; ++i) b.face({front[i], front[(i + 1) % 4], back[(i + 1) % 4], back[i]}, MAIN);
+    b.face({front[0], front[1], front[2], front[3]}, BLACK);
+    b.face({{x + 0.5f, s * 9, 9}, {x + 1.5f, s * 9, 9}, {x + 1.5f, s * 11, z0}, {x + 0.5f, s * 11, z0}}, BLACK);
+    const auto glass = box(x - 0.06f, 0);
+    const float in = s < 0 ? 40 : 280, out = s < 0 ? 0 : 320;
+    textured({glass[0], glass[1], glass[2], glass[3]}, {{in, 165}, {out, 165}, {out, 150}, {in, 150}}, Surface::Glass);
+  }
+  b.face({{-36.6f, 0, 15.7f}, {-41, 0, 16}, {-37.6f, 0, 4.9f}, {-33.4f, 0, 6.6f}}, SECOND);
+
+  OwnCar own;
+  own.body = std::move(b.mesh);
+  for (int side = 0; side < 2; ++side) {
+    Builder w;
+    w.wheel(WHEELS[0], side ? 1.0f : -1.0f);
+    for (Vertex& v : w.mesh.vertices) v.at = v.at - front_wheel(side);
+    own.wheel[side] = std::move(w.mesh);
+  }
+  for (Mesh* m : {&own.body, &own.wheel[0], &own.wheel[1]}) {
+    for (Vertex& v : m->vertices) v.kind = 3;
+    m->smooth(0.9f);
+  }
+  return own;
 }
 
 Placement place(const Car& car) {

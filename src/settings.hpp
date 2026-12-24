@@ -20,7 +20,8 @@ struct Settings {
   int cpu_speed = 8;
   int swap_triggers = 0;  // 0: left = throttle, right = brake
   int steering = 100;     // percent
-  int vr_distance = 70;   // of the cockpit, centimeters
+  int vr_distance = 70;   // of the game's screen, centimeters
+  int vr_car = 1;         // the player's car in 3D
   int vr_level = 0;       // 1: the horizon does not tilt with the car
 
   // Calls f(key, value, least, most) for each.
@@ -35,6 +36,7 @@ struct Settings {
     f("swap_triggers", swap_triggers, 0, 1);
     f("steering", steering, 40, 200);
     f("vr_distance", vr_distance, 40, 200);
+    f("vr_car", vr_car, 0, 1);
     f("vr_level", vr_level, 0, 1);
   }
 

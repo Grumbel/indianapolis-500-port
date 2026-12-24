@@ -156,11 +156,36 @@ uniform float eye_height;
 uniform vec4 haze;              // color, amount far away
 uniform float haze_distance;
 uniform vec3 light;             // direction to the sun
+uniform sampler2D screen, mirrors;  // the game's picture, and what is behind the driver
+uniform bool sharp_mirrors;
 uniform float sun;              // its strength, relative to the light from everywhere
 uniform vec3 right, up, forward;
 out vec4 color;
 
+// Sharp pixels with soft edges, see PANEL_FRAGMENT.
+vec4 pixels(vec2 at, vec2 width) {
+  vec2 corner = floor(at + 0.5), f = clamp((at - corner) / width + 0.5, 0.0, 1.0);
+  ivec2 p = ivec2(corner), last = textureSize(screen, 0) - 1;
+  vec4 a = texelFetch(screen, clamp(p - 1, ivec2(0), last), 0), b = texelFetch(screen, clamp(p + ivec2(0, -1), ivec2(0), last), 0);
+  vec4 c = texelFetch(screen, clamp(p + ivec2(-1, 0), ivec2(0), last), 0), d = texelFetch(screen, clamp(p, ivec2(0), last), 0);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 void main() {
+  vec2 scale = vec2(float(textureSize(screen, 0).x) / 320.0, 1.0);
+  vec2 texel = v_uv * scale, texel_width = clamp(fwidth(texel), 1e-4, 1.0);
+  if (v_style.z >= 5u) {
+    gl_FragDepth = min(gl_FragCoord.w * (1.0 + v_extra.x * 2e-6), 1.0);
+    vec4 p = pixels(texel, texel_width);
+    if (v_style.z == 6u && sharp_mirrors) {
+      // The left half of the texture is the left mirror; it is upside down.
+      float x = v_uv.x < 160.0 ? v_uv.x / 80.0 : (v_uv.x - 240.0) / 80.0;
+      p = vec4(texture(mirrors, vec2(x, (165.0 - v_uv.y) / 15.0)).rgb, 1.0);
+    }
+    if (p.a < 0.5) discard;
+    color = vec4(p.rgb, 1.0);
+    return;
+  }
   int row = clamp(int(rows.y - gl_FragCoord.y * rows.x), 0, 199);
   vec3 c = texelFetch(palette, ivec2(int(v_style.x), row), 0).rgb;
   float alpha = float(v_style.y) / 255.0 * v_coverage;
@@ -248,6 +273,16 @@ unsigned texture(GLenum kind = GL_TEXTURE_2D) {
   return t;
 }
 
+// The player's car, whose driver sits in the seat.
+game::Placement own_place(const View& seat) {
+  game::Placement p;
+  p.forward = seat.forward;
+  p.right = seat.right;
+  p.up = seat.up;
+  p.origin = seat.eye - seat.forward * game::DRIVER.x - seat.up * game::DRIVER.z;
+  return p;
+}
+
 uint32_t rgb(uint16_t c) {
   return uint32_t((c >> 8) & 15) * 17 << 16 | uint32_t((c >> 4) & 15) * 17 << 8 | uint32_t(c & 15) * 17;
 }
@@ -289,6 +324,8 @@ Renderer::Renderer(int samples) : samples_(samples) {
   f.UseProgram(scene_program_);
   f.Uniform1i(f.GetUniformLocation(scene_program_, "palette"), 1);
   f.Uniform1i(f.GetUniformLocation(scene_program_, "crowd"), 2);
+  f.Uniform1i(f.GetUniformLocation(scene_program_, "screen"), 0);
+  f.Uniform1i(f.GetUniformLocation(scene_program_, "mirrors"), 3);
   f.UseProgram(screen_program_);
   f.Uniform1i(f.GetUniformLocation(screen_program_, "screen"), 0);
   f.UseProgram(panel_program_);
@@ -314,6 +351,17 @@ Renderer::Renderer(int samples) : samples_(samples) {
   const game::Mesh car = game::car_mesh();
   car_range_ = {0, int(car.vertices.size())};
   f.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(car.vertices.size() * sizeof(game::Vertex)), car.vertices.data(), GL_STATIC_DRAW);
+  own_ = buffer();
+  const game::OwnCar own = game::own_car();
+  std::vector<game::Vertex> parts;
+  auto add = [&parts](const game::Mesh& m) {
+    const Range r{int(parts.size()), int(m.vertices.size())};
+    parts.insert(parts.end(), m.vertices.begin(), m.vertices.end());
+    return r;
+  };
+  own_body_ = add(own.body);
+  for (int i = 0; i < 2; ++i) own_wheel_[i] = add(own.wheel[i]);
+  f.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(parts.size() * sizeof(game::Vertex)), parts.data(), GL_STATIC_DRAW);
   f.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   f.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
 }
@@ -345,10 +393,10 @@ Renderer::~Renderer() {
   f.DeleteProgram(screen_program_);
   f.DeleteProgram(panel_program_);
   const unsigned textures[] = {screen_tex_, palette_tex_, crowd_tex_, menu_tex_};
-  const unsigned vaos[] = {empty_vao_, world_.vao, moving_.vao, car_.vao}, vbos[] = {world_.vbo, moving_.vbo, car_.vbo};
+  const unsigned vaos[] = {empty_vao_, world_.vao, moving_.vao, car_.vao, own_.vao}, vbos[] = {world_.vbo, moving_.vbo, car_.vbo, own_.vbo};
   f.DeleteTextures(4, textures);
-  f.DeleteVertexArrays(4, vaos);
-  f.DeleteBuffers(3, vbos);
+  f.DeleteVertexArrays(5, vaos);
+  f.DeleteBuffers(4, vbos);
 }
 
 void Renderer::resize_mirrors(int w, int h) {
@@ -515,6 +563,7 @@ void Renderer::draw_scene(const View& v, Look look, int width) {
     f.BindVertexArray(car_.vao);
     f.Uniform1i(in_shadow, 1);
     for (const game::Car& c : cars_) draw_car(game::shadow(game::place(c)));
+    for (const game::Placement& p : own_shadow_) draw_car(game::shadow(p));
     f.Uniform1i(in_shadow, 0);
   }
   f.BindVertexArray(moving_.vao);
@@ -545,6 +594,46 @@ void Renderer::draw_scene(const View& v, Look look, int width) {
   f.Disable(GL_DEPTH_TEST);
 }
 
+void Renderer::draw_own_car(const View& seat, Look look) {
+  f.UseProgram(scene_program_);
+  auto at = [this](const char* name) { return f.GetUniformLocation(scene_program_, name); };
+  auto put = [&](const game::Placement& p) {
+    const float m[9] = {p.forward.x, p.forward.y, p.forward.z, p.right.x, p.right.y, p.right.z, p.up.x, p.up.y, p.up.z};
+    f.UniformMatrix3fv(at("car_axes"), 1, GL_FALSE, m);
+    f.Uniform3f(at("car_origin"), p.origin.x, p.origin.y, p.origin.z);
+  };
+  auto draw = [](Range r) { f.DrawArrays(GL_TRIANGLES, r.first, r.count); };
+  f.ActiveTexture(GL_TEXTURE0);
+  f.BindTexture(GL_TEXTURE_2D, screen_tex_);
+  f.Uniform1i(at("sharp_mirrors"), in_mirrors_);
+  if (in_mirrors_) {
+    f.ActiveTexture(GL_TEXTURE3);
+    f.BindTexture(GL_TEXTURE_2D, mirrors_tex_);
+    f.ActiveTexture(GL_TEXTURE0);
+  }
+  f.Uniform1i(at("lighting"), look.lighting);
+  f.Uniform1f(at("sun"), 0.75f);
+  f.Uniform2ui(at("car_color"), own_color_[0], own_color_[1]);
+  // Nothing of the world can be inside of the car.
+  f.Clear(GL_DEPTH_BUFFER_BIT);
+  f.Enable(GL_DEPTH_TEST);
+  f.BindVertexArray(own_.vao);
+  const game::Placement body = own_place(seat);
+  put(body);
+  draw(own_body_);
+  const float c = std::cos(steering_), s = std::sin(steering_);
+  for (int i = 0; i < 2; ++i) {
+    const game::Vec3 hub = game::front_wheel(i);
+    game::Placement w = body;
+    w.origin = body.origin + body.forward * hub.x + body.right * hub.y + body.up * hub.z;
+    w.forward = body.forward * c - body.right * s;
+    w.right = body.right * c + body.forward * s;
+    put(w);
+    draw(own_wheel_[i]);
+  }
+  f.Disable(GL_DEPTH_TEST);
+}
+
 const game::Scene* displayed_scene(const amiga::Machine& machine, const game::SceneCapture& capture) {
   const amiga::LineInfo& first = machine.lines()[game::VIEW_TOP];
   return first.planes == 4 ? capture.scene(first.plane0 - uint32_t(game::VIEW_TOP * game::ROW_BYTES)) : nullptr;
@@ -571,7 +660,8 @@ void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& 
   using namespace game;
   const Scene* scene = snapshot && capture.world() ? displayed_scene(machine, capture) : nullptr;
   const auto& lines = machine.lines();
-  in_mirrors_ = scene && look.mirrors && snapshot->cockpit && find_mirrors(machine, *scene);
+  in_car_ = scene && snapshot->cockpit && find_mirrors(machine, *scene);
+  in_mirrors_ = in_car_ && look.mirrors;
   pixels_ = machine.framebuffer();
   for (int y = 0; y < amiga::FB_H; ++y) {
     uint32_t* row = &pixels_[size_t(y) * amiga::FB_W];
@@ -591,6 +681,9 @@ void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& 
   mirrors_ready_ = false;
   if (!scene) return;
   camera_ = snapshot->camera;
+  steering_ = snapshot->steering;
+  std::copy_n(snapshot->color, 2, own_color_);
+  own_shadow_.clear();
   upload_world(capture);
   upload_palette(machine, *capture.world());
   upload_moving(*snapshot);
@@ -685,10 +778,15 @@ unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, 
     mirrors_ready_ = true;
   }
   begin_picture(w, h);
+  const bool in_car = in_car_ && room.car;
   if (in_scene_) {
+    const View seat = eye_view(camera_, Eye{}, room.level);
+    own_shadow_.clear();
+    if (in_car) own_shadow_.push_back(own_place(seat));
     f.UseProgram(scene_program_);
     f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), 0, float(game::VIEW_TOP + game::VIEW_H / 2));
     draw_scene(eye_view(camera_, eye, room.level), look, w);
+    if (in_car) draw_own_car(seat, look);
   }
   resolve();
   // In the 3D view the screen's pixels are where the original has them: the
@@ -697,14 +795,19 @@ unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, 
   f.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   if (in_scene_) {
     const float d = room.distance;
-    if (in_mirrors_) {
+    if (in_car) {
+      // Only what is above the picture of the cockpit: lap information, messages.
+      constexpr int LINES = 116;
+      const float bottom = screen.top - LINES * (screen.top - screen.bottom) / 200;
+      draw_panel(eye, screen_tex_, d, screen.left * d, screen.right_edge * d, screen.top * d, bottom * d, {0, 0, 1, LINES / 200.0f});
+    } else if (in_mirrors_) {
       const float line = (screen.top - screen.bottom) / 200, top = screen.top - GLASS_TOP * line, bottom = top - GLASS_H * line;
       const float width = GLASS_W / 160.0f;
       // The picture is upside down, and has a half for each side.
       draw_panel(eye, mirrors_tex_, d, screen.left * d, (screen.left + width) * d, top * d, bottom * d, {0, 1, 0.5f, 0});
       draw_panel(eye, mirrors_tex_, d, (screen.right_edge - width) * d, screen.right_edge * d, top * d, bottom * d, {0.5f, 1, 1, 0});
     }
-    draw_panel(eye, screen_tex_, d, screen.left * d, screen.right_edge * d, screen.top * d, screen.bottom * d);
+    if (!in_car) draw_panel(eye, screen_tex_, d, screen.left * d, screen.right_edge * d, screen.top * d, screen.bottom * d);
   } else {
     draw_panel(eye, screen_tex_, 2, -1.2f, 1.2f, 0.9f, -0.9f);
   }

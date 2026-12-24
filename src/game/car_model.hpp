@@ -14,6 +14,14 @@ namespace game {
 Mesh car_mesh();
 
 // Where the model's axes are in the world.
+// The player's car as the driver sees it from inside, for headsets: the same model
+// with an open cockpit, instruments and mirrors. Without front wheels; `wheel`
+// is one of these, with its center at the origin.
+struct OwnCar { Mesh body, wheel[2]; };
+OwnCar own_car();
+constexpr Vec3 DRIVER{7, 0, CAR_HEIGHT};  // the eyes, in the model
+Vec3 front_wheel(int side);               // center of the left (0) and right (1) one
+
 struct Placement { Vec3 origin, forward, right, up; };
 Placement place(const Car& car);
 

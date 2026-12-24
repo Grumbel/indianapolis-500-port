@@ -80,7 +80,7 @@ inline Eye turned_eye(float yaw, float pitch, float roll, float side) {
 
 // The seat is where the game's camera is. `level`: it does not tilt with the car.
 inline View eye_view(game::Camera c, const Eye& e, bool level) {
-  if (level) c.pitch = c.roll = 0;
+  if (level) c.pitch = c.roll = 0;  // the player's car, too: it is fixed to the seat
   View seat, v;
   set_direction(seat, c);
   auto turn = [&seat](game::Vec3 a) { return seat.right * a.x + seat.up * a.y + seat.forward * a.z; };
