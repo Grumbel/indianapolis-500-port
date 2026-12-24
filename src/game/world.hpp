@@ -39,6 +39,7 @@ struct Vertex {
   float layer = 0;           // of two surfaces in the same place the higher one is seen
   float range = 0;           // not drawn farther away than this, if not 0
   Style style;
+  Vec3 normal, smooth;       // triangle: of its face, and averaged with its neighbors; either side can be in front
   uint8_t kind = 0;          // 0 = triangle, 1 = line, 2 = disc
   uint8_t pattern = 0, pad[2] = {};
 };
@@ -53,6 +54,9 @@ public:
   void crowd(const std::vector<Vec3>& points, int pattern);
   void line(Vec3 a, Vec3 b, Style style, float thickness, float w = 1);
   void disc(Vec3 center, float radius, Style style);
+  // Fills in the smooth normals: faces that meet in a point are averaged,
+  // unless there is an edge of more than `crease` radians between them.
+  void smooth(float crease);
 
 private:
   void add(const Vertex& v) { vertices.push_back(v); vertices.back().layer = layer; vertices.back().range = range; }

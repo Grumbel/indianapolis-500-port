@@ -28,7 +28,7 @@ namespace {
   X(PFNGLDELETEPROGRAMPROC, DeleteProgram) X(PFNGLDELETERENDERBUFFERSPROC, DeleteRenderbuffers) \
   X(PFNGLDELETESHADERPROC, DeleteShader) X(PFNGLDELETEVERTEXARRAYSPROC, DeleteVertexArrays) \
   X(PFNGLENABLEVERTEXATTRIBARRAYPROC, EnableVertexAttribArray) \
-  X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, FramebufferRenderbuffer) X(PFNGLGENBUFFERSPROC, GenBuffers) \
+  X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, FramebufferRenderbuffer) X(PFNGLFRAMEBUFFERTEXTURE2DPROC, FramebufferTexture2D) X(PFNGLGENBUFFERSPROC, GenBuffers) \
   X(PFNGLGENFRAMEBUFFERSPROC, GenFramebuffers) X(PFNGLGENRENDERBUFFERSPROC, GenRenderbuffers) \
   X(PFNGLGENVERTEXARRAYSPROC, GenVertexArrays) X(PFNGLGETPROGRAMINFOLOGPROC, GetProgramInfoLog) \
   X(PFNGLGETPROGRAMIVPROC, GetProgramiv) X(PFNGLGETSHADERINFOLOGPROC, GetShaderInfoLog) \
@@ -70,6 +70,9 @@ layout(location = 1) in vec4 other;  // w: side of a line
 layout(location = 2) in vec4 extra;  // u, v, layer, range
 layout(location = 3) in uvec4 style;  // color, alpha, surface, shade
 layout(location = 4) in uvec2 kind;   // kind, pattern
+layout(location = 5) in vec3 face_normal;
+layout(location = 6) in vec3 smooth_normal;
+uniform int lighting;       // 0 = off, 1 = flat, 2 = smooth
 uniform vec3 eye, right, up, forward;
 uniform vec4 edges;  // tangents: left, right, bottom, top
 uniform float pixel, device_pixel;
@@ -78,6 +81,8 @@ uniform vec3 car_origin;
 uniform uvec2 car_color;
 uniform bool car_shadow;
 out vec3 v_view;
+out vec3 v_normal;          // in the world, or 0
+flat out vec3 v_face;
 out vec2 v_uv;
 flat out uvec4 v_style;
 flat out uint v_pattern;
@@ -95,7 +100,11 @@ void main() {
   vec4 position = at;
   uint color = style.x;
   v_shade = float(style.w) / 255.0;
+  v_face = lighting == 0 ? vec3(0.0) : face_normal;
+  v_normal = lighting == 2 ? smooth_normal : v_face;
   if (kind.x == 3u) {
+    v_face = car_axes * v_face;
+    v_normal = car_axes * v_normal;
     position.xyz = car_origin + car_axes * at.xyz;
     if (color >= 16u) color = color == 16u ? car_color.x : car_color.y;
     if (car_shadow) v_shade = 0.0;
@@ -131,6 +140,8 @@ void main() {
 
 const char* const SCENE_FRAGMENT = R"(#version 330 core
 in vec3 v_view;
+in vec3 v_normal;
+flat in vec3 v_face;
 in vec2 v_uv;
 flat in uvec4 v_style;
 flat in uint v_pattern;
@@ -144,6 +155,9 @@ uniform vec3 zenith;            // the world's up direction in the view
 uniform float eye_height;
 uniform vec4 haze;              // color, amount far away
 uniform float haze_distance;
+uniform vec3 light;             // direction to the sun
+uniform float sun;              // its strength, relative to the light from everywhere
+uniform vec3 right, up, forward;
 out vec4 color;
 
 void main() {
@@ -160,6 +174,13 @@ void main() {
   if (v_extra.y > 0.0) alpha *= smoothstep(v_extra.y, v_extra.y * 0.7, far);
   if (alpha <= 0.0) discard;
   c *= v_shade;
+  if (dot(v_face, v_face) > 0.0) {
+    // Seen from behind it is the other side of the wall. The sides away from
+    // the sun still get light from the sky. What lies flat keeps its color.
+    vec3 n = normalize(v_normal);
+    if (dot(v_face, right * v_view.x + up * v_view.y + forward * v_view.z) > 0.0) n = -n;
+    c *= (1.0 + dot(n, light) * sun) / (1.0 + light.z * sun);
+  }
   color = vec4(mix(c, haze.rgb, mist * haze.a), alpha);
   gl_FragDepth = min(gl_FragCoord.w * (1.0 + v_extra.x * 2e-6), 1.0);
 })";
@@ -178,10 +199,12 @@ uniform vec3 eye, right, up, forward;
 uniform vec4 edges;   // tangents: left, right, bottom, top
 uniform vec4 panel;   // left, right, top, bottom, in meters
 uniform float distance;
+uniform vec4 part;    // of the texture: left, top, right, bottom
 out vec2 uv;
 void main() {
-  uv = vec2(gl_VertexID & 1, gl_VertexID >> 1);
-  vec3 a = vec3(mix(panel.xz, panel.yw, uv), distance) - eye;
+  vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+  uv = mix(part.xy, part.zw, corner);
+  vec3 a = vec3(mix(panel.xz, panel.yw, corner), distance) - eye;
   vec3 p = vec3(dot(a, right), dot(a, up), dot(a, forward));
   vec2 t = vec2(2.0 * p.x - (edges.x + edges.y) * p.z, 2.0 * p.y - (edges.z + edges.w) * p.z) / vec2(edges.y - edges.x, edges.w - edges.z);
   gl_Position = vec4(t, 0.0, p.z);
@@ -199,12 +222,14 @@ const char* const PANEL_FRAGMENT = R"(#version 330 core
 in vec2 uv;
 uniform sampler2D screen;
 uniform bool premultiplied;
+uniform bool picture;  // no pixels to be seen: just filter it
 out vec4 color;
 vec4 texel(ivec2 p) {
   vec4 c = texelFetch(screen, clamp(p, ivec2(0), textureSize(screen, 0) - 1), 0);
   return premultiplied ? c : vec4(c.rgb * c.a, c.a);
 }
 void main() {
+  if (picture) { color = vec4(texture(screen, uv).rgb, 1.0); return; }
   vec2 at = uv * vec2(textureSize(screen, 0)), width = clamp(fwidth(at), 1e-4, 1.0);
   vec2 corner = floor(at + 0.5);
   vec2 f = clamp((at - corner) / width + 0.5, 0.0, 1.0);
@@ -301,18 +326,21 @@ Renderer::Buffer Renderer::buffer() {
   f.BindVertexArray(b.vao);
   f.BindBuffer(GL_ARRAY_BUFFER, b.vbo);
   auto offset = [](size_t n) { return reinterpret_cast<const void*>(n); };
-  for (unsigned i = 0; i < 5; ++i) f.EnableVertexAttribArray(i);
+  for (unsigned i = 0; i < 7; ++i) f.EnableVertexAttribArray(i);
   f.VertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), offset(offsetof(Vertex, at)));
   f.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), offset(offsetof(Vertex, other)));
   f.VertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), offset(offsetof(Vertex, u)));
   f.VertexAttribIPointer(3, 4, GL_UNSIGNED_BYTE, sizeof(Vertex), offset(offsetof(Vertex, style)));
   f.VertexAttribIPointer(4, 2, GL_UNSIGNED_BYTE, sizeof(Vertex), offset(offsetof(Vertex, kind)));
+  f.VertexAttribPointer(5, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), offset(offsetof(Vertex, normal)));
+  f.VertexAttribPointer(6, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), offset(offsetof(Vertex, smooth)));
   return b;
 }
 
 Renderer::~Renderer() {
   if (!f.DeleteProgram || !scene_program_) return;
   resize(0, 0);
+  resize_mirrors(0, 0);
   f.DeleteProgram(scene_program_);
   f.DeleteProgram(screen_program_);
   f.DeleteProgram(panel_program_);
@@ -321,6 +349,31 @@ Renderer::~Renderer() {
   f.DeleteTextures(4, textures);
   f.DeleteVertexArrays(4, vaos);
   f.DeleteBuffers(3, vbos);
+}
+
+void Renderer::resize_mirrors(int w, int h) {
+  if (w == mirrors_w_ && h == mirrors_h_) return;
+  mirrors_w_ = w;
+  mirrors_h_ = h;
+  std::swap(multisampled_, mirrors_multisampled_);
+  std::swap(resolved_, mirrors_resolved_);
+  const int main_w = w_, main_h = h_;
+  w_ = h_ = -1;
+  resize(w, h);
+  w_ = main_w;
+  h_ = main_h;
+  std::swap(multisampled_, mirrors_multisampled_);
+  std::swap(resolved_, mirrors_resolved_);
+  if (mirrors_tex_) f.DeleteTextures(1, &mirrors_tex_);
+  mirrors_tex_ = 0;
+  if (!w || !h) return;
+  f.ActiveTexture(GL_TEXTURE0);
+  mirrors_tex_ = texture();
+  f.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+  f.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
+  f.BindFramebuffer(GL_FRAMEBUFFER, mirrors_resolved_.fbo);
+  f.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mirrors_tex_, 0);
 }
 
 void Renderer::resize(int w, int h) {
@@ -432,6 +485,12 @@ void Renderer::draw_scene(const View& v, Look look, int width) {
   f.Uniform4f(at("haze"), channel(16), channel(8), channel(0), AMOUNT[look.haze]);
   f.Uniform1f(at("haze_distance"), DISTANCE[look.haze]);
 
+  vec("light", game::LIGHT);
+  // White walls should stay white, more or less.
+  const int lighting = at("lighting"), sun = at("sun");
+  constexpr float SUN = 0.75f, SUN_ON_WALLS = 0.25f;
+
+  f.Uniform1i(lighting, 0);
   f.Enable(GL_BLEND);
   f.Disable(GL_DEPTH_TEST);
   f.DepthFunc(GL_GREATER);
@@ -440,6 +499,8 @@ void Renderer::draw_scene(const View& v, Look look, int width) {
   draw(sky_);
   draw(ground_);
   f.Enable(GL_DEPTH_TEST);
+  f.Uniform1i(lighting, look.lighting);
+  f.Uniform1f(sun, SUN);
   draw(banking_);
   f.Disable(GL_DEPTH_TEST);
   draw(markings_);
@@ -465,10 +526,12 @@ void Renderer::draw_scene(const View& v, Look look, int width) {
     draw_car(game::place(c));
   }
   f.BindVertexArray(world_.vao);
+  f.Uniform1f(sun, SUN_ON_WALLS);
   draw(solid_);
   // Overlapping leaves and puffs of smoke do not add up, as in the original,
   // where the dither patterns fall on the same pixels.
   f.DepthMask(GL_FALSE);
+  f.Uniform1i(lighting, 0);
   draw(lines_);
   f.Enable(GL_STENCIL_TEST);
   f.StencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
@@ -489,10 +552,26 @@ const game::Scene* displayed_scene(const amiga::Machine& machine, const game::Sc
 
 // ---- picture --------------------------------------------------------------
 
-void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot) {
+bool Renderer::find_mirrors(const amiga::Machine& machine, const game::Scene& scene) const {
+  // Above the cars' heads the original has plain sky in both; messages or
+  // another cockpit do not.
+  for (int y = GLASS_TOP; y < GLASS_TOP + GLASS_H; ++y) {
+    const amiga::LineInfo& line = machine.lines()[size_t(y)];
+    if (line.planes != 4 || line.plane0 != scene.buffer + uint32_t(y * game::ROW_BYTES)) return false;
+    if (y >= GLASS_TOP + 4) continue;
+    const uint32_t sky = rgb(line.palette[11]);
+    const uint32_t* row = &machine.framebuffer()[size_t(y) * amiga::FB_W];
+    for (int x = 0; x < 2 * GLASS_W; ++x)
+      if ((row[x] & 0xFFFFFF) != sky || (row[amiga::FB_W - 1 - x] & 0xFFFFFF) != sky) return false;
+  }
+  return true;
+}
+
+void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look) {
   using namespace game;
   const Scene* scene = snapshot && capture.world() ? displayed_scene(machine, capture) : nullptr;
   const auto& lines = machine.lines();
+  in_mirrors_ = scene && look.mirrors && snapshot->cockpit && find_mirrors(machine, *scene);
   pixels_ = machine.framebuffer();
   for (int y = 0; y < amiga::FB_H; ++y) {
     uint32_t* row = &pixels_[size_t(y) * amiga::FB_W];
@@ -502,16 +581,30 @@ void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& 
     const uint8_t* mask = in_view ? &scene->overlay[size_t(y * ROW_BYTES)] : nullptr;
     for (int x = 0; x < amiga::FB_W; ++x)
       if (!mask || (mask[x >> 4] & (0x80 >> ((x >> 1) & 7)))) row[x] |= 0xFF000000;
+    if (in_mirrors_ && y >= GLASS_TOP && y < GLASS_TOP + GLASS_H)
+      for (int x = 0; x < 2 * GLASS_W; ++x) row[x] = row[amiga::FB_W - 1 - x] = 0;
   }
   f.ActiveTexture(GL_TEXTURE0);
   f.BindTexture(GL_TEXTURE_2D, screen_tex_);
   f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, amiga::FB_W, amiga::FB_H, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels_.data());
   in_scene_ = scene != nullptr;
+  mirrors_ready_ = false;
   if (!scene) return;
   camera_ = snapshot->camera;
   upload_world(capture);
   upload_palette(machine, *capture.world());
   upload_moving(*snapshot);
+}
+
+// Into the given part of the current framebuffer.
+void Renderer::draw_mirror(bool right, Look look, int x, int y, int w, int h) {
+  f.UseProgram(scene_program_);
+  f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), 0, float(game::VIEW_TOP + game::VIEW_H / 2));
+  f.Viewport(x, y, w, h);
+  f.Enable(GL_SCISSOR_TEST);
+  f.Scissor(x, y, w, h);
+  draw_scene(mirror_view(camera_, right), look, w);
+  f.Disable(GL_SCISSOR_TEST);
 }
 
 void Renderer::begin_picture(int w, int h) {
@@ -538,7 +631,7 @@ void Renderer::resolve() {
 void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
                       int w, int h) {
   using namespace game;
-  prepare(machine, capture, snapshot);
+  prepare(machine, capture, snapshot, look);
   begin_picture(w, h);
   if (in_scene_) {
     // OpenGL counts from the bottom; round outwards, the screen covers the rest.
@@ -550,6 +643,13 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
     f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), float(amiga::FB_H) / float(h), float(amiga::FB_H));
     draw_scene(screen_view(camera_), look, w);
     f.Disable(GL_SCISSOR_TEST);
+  }
+  if (in_mirrors_) {
+    const int gw = (w * GLASS_W + 319) / 320, low = h * (amiga::FB_H - GLASS_TOP - GLASS_H) / amiga::FB_H;
+    const int high = (h * (amiga::FB_H - GLASS_TOP) + amiga::FB_H - 1) / amiga::FB_H;
+    draw_mirror(false, look, 0, low, gw, high - low);
+    draw_mirror(true, look, w - gw, low, gw, high - low);
+    f.Viewport(0, 0, w, h);
   }
   resolve();
   f.UseProgram(screen_program_);
@@ -566,6 +666,24 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
 // ---- headset --------------------------------------------------------------
 
 unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, int h) {
+  if (in_mirrors_ && !mirrors_ready_) {
+    // Once for both eyes: a picture on the glass.
+    constexpr int GW = 640, GH = 288;
+    resize_mirrors(2 * GW, GH);
+    f.BindFramebuffer(GL_FRAMEBUFFER, mirrors_multisampled_.fbo);
+    f.ClearColor(0, 0, 0, 1);
+    f.ClearDepth(0);
+    f.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    draw_mirror(false, look, 0, 0, GW, GH);
+    draw_mirror(true, look, GW, 0, GW, GH);
+    f.BindFramebuffer(GL_READ_FRAMEBUFFER, mirrors_multisampled_.fbo);
+    f.BindFramebuffer(GL_DRAW_FRAMEBUFFER, mirrors_resolved_.fbo);
+    f.BlitFramebuffer(0, 0, 2 * GW, GH, 0, 0, 2 * GW, GH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    f.ActiveTexture(GL_TEXTURE0);
+    f.BindTexture(GL_TEXTURE_2D, mirrors_tex_);
+    f.GenerateMipmap(GL_TEXTURE_2D);
+    mirrors_ready_ = true;
+  }
   begin_picture(w, h);
   if (in_scene_) {
     f.UseProgram(scene_program_);
@@ -579,6 +697,13 @@ unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, 
   f.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   if (in_scene_) {
     const float d = room.distance;
+    if (in_mirrors_) {
+      const float line = (screen.top - screen.bottom) / 200, top = screen.top - GLASS_TOP * line, bottom = top - GLASS_H * line;
+      const float width = GLASS_W / 160.0f;
+      // The picture is upside down, and has a half for each side.
+      draw_panel(eye, mirrors_tex_, d, screen.left * d, (screen.left + width) * d, top * d, bottom * d, {0, 1, 0.5f, 0});
+      draw_panel(eye, mirrors_tex_, d, (screen.right_edge - width) * d, screen.right_edge * d, top * d, bottom * d, {0.5f, 1, 1, 0});
+    }
     draw_panel(eye, screen_tex_, d, screen.left * d, screen.right_edge * d, screen.top * d, screen.bottom * d);
   } else {
     draw_panel(eye, screen_tex_, 2, -1.2f, 1.2f, 0.9f, -0.9f);
@@ -591,7 +716,8 @@ unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, 
   return resolved_.fbo;
 }
 
-void Renderer::draw_panel(const Eye& e, unsigned tex, float distance, float left, float right, float top, float bottom) {
+void Renderer::draw_panel(const Eye& e, unsigned tex, float distance, float left, float right, float top, float bottom,
+                          std::array<float, 4> part) {
   f.UseProgram(panel_program_);
   auto at = [this](const char* name) { return f.GetUniformLocation(panel_program_, name); };
   auto vec = [&at](const char* name, game::Vec3 a) { f.Uniform3f(at(name), a.x, a.y, a.z); };
@@ -602,6 +728,8 @@ void Renderer::draw_panel(const Eye& e, unsigned tex, float distance, float left
   f.Uniform4f(at("edges"), e.left, e.right_edge, e.bottom, e.top);
   f.Uniform4f(at("panel"), left, right, top, bottom);
   f.Uniform1f(at("distance"), distance);
+  f.Uniform4f(at("part"), part[0], part[1], part[2], part[3]);
+  f.Uniform1i(at("picture"), tex == mirrors_tex_);
   f.Uniform1i(at("premultiplied"), tex == menu_tex_);
   f.BindTexture(GL_TEXTURE_2D, tex);
   f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);

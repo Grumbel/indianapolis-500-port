@@ -4,14 +4,42 @@
 #include "game/world.hpp"
 
 #include <algorithm>
+#include <map>
 #include <set>
 
 namespace game {
 
 // ---- mesh -----------------------------------------------------------------
 
+namespace {
+// Also right if some of the points are the same or on a line.
+Vec3 face_normal(const std::vector<Vec3>& p) {
+  Vec3 n;
+  for (size_t i = 2; i < p.size(); ++i) n = n + cross(p[i - 1] - p[0], p[i] - p[0]);
+  return length(n) > 1e-6f ? normalize(n) : Vec3{};
+}
+}  // namespace
+
+void Mesh::smooth(float crease) {
+  std::map<std::array<int, 3>, std::vector<Vec3>> faces;
+  auto key = [](Vec3 p) { return std::array<int, 3>{int(std::lround(p.x * 16)), int(std::lround(p.y * 16)), int(std::lround(p.z * 16))}; };
+  for (const Vertex& v : vertices) {
+    std::vector<Vec3>& all = faces[key(v.at)];
+    // Each plane counts once, however many triangles it has.
+    if (std::none_of(all.begin(), all.end(), [&v](Vec3 n) { return std::abs(dot(n, v.normal)) > 0.999f; })) all.push_back(v.normal);
+  }
+  const float least = std::cos(crease);
+  for (Vertex& v : vertices) {
+    Vec3 sum = v.normal;
+    for (Vec3 n : faces[key(v.at)])
+      if (const float d = dot(n, v.normal); std::abs(d) > least && std::abs(d) <= 0.999f) sum = sum + n * (d < 0 ? -1.0f : 1.0f);
+    v.smooth = length(sum) > 0 ? normalize(sum) : sum;
+  }
+}
+
 void Mesh::triangle(Vec3 a, Vec3 b, Vec3 c, Style style) {
   Vertex v;
+  v.normal = v.smooth = face_normal({a, b, c});
   v.style = style;
   for (Vec3 p : {a, b, c}) { v.at = p; add(v); }
 }
@@ -20,6 +48,7 @@ void Mesh::polygon(const std::vector<Vec3>& p, Style style, float w) {
   Vertex v;
   v.style = style;
   v.w = w;
+  if (w != 0) v.normal = v.smooth = face_normal(p);
   for (size_t i = 2; i < p.size(); ++i)
     for (size_t k : {size_t(0), i - 1, i}) { v.at = p[k]; add(v); }
 }
@@ -33,6 +62,7 @@ void Mesh::crowd(const std::vector<Vec3>& p, int pattern) {
   if (up.z < 0) up = up * -1;
   Vertex v;
   v.style.surface = Surface::Crowd;
+  v.normal = v.smooth = n;
   v.pattern = uint8_t(pattern);
   for (size_t i = 2; i < p.size(); ++i)
     for (size_t k : {size_t(0), i - 1, i}) {
@@ -139,6 +169,8 @@ public:
       }
     for (uint16_t c : objects) next(c);
     crowd();
+    w_.banking.smooth(0.5f);
+    w_.solid.smooth(0.5f);
     return std::move(w_);
   }
 

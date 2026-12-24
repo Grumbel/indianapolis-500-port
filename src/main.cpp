@@ -403,7 +403,7 @@ private:
   void prepare_eyes(double ahead) {
     gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
     const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
-    gl_->prepare(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr);
+    gl_->prepare(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look());
   }
 
   gl::Room room() const { return {float(settings_.vr_distance) / 100, settings_.vr_level != 0}; }
@@ -422,7 +422,7 @@ private:
     return write_ppm(path, both, 2 * SIZE, SIZE, 1);
   }
 
-  gl::Look look() const { return {settings_.haze, settings_.shadows != 0}; }
+  gl::Look look() const { return {settings_.haze, settings_.shadows != 0, settings_.lighting, settings_.mirrors != 0}; }
 
   // ---- menu ---------------------------------------------------------------
 
@@ -482,6 +482,8 @@ private:
       page.items.push_back(choice("Motion", settings_.smooth, {{0, "15 pictures per second"}, {1, "smooth"}}));
       page.items.push_back(choice("Haze in the distance", settings_.haze, {{0, "off"}, {1, "light"}, {2, "strong"}}));
       page.items.push_back(choice("Shadows of cars", settings_.shadows, {{0, "off"}, {1, "on"}}));
+      page.items.push_back(choice("Lighting", settings_.lighting, {{0, "original"}, {1, "flat"}, {2, "smooth"}}));
+      page.items.push_back(choice("Mirrors", settings_.mirrors, {{0, "original"}, {1, "sharp"}}));
       if (vr_) {
         page.items.push_back(choice("Headset: cockpit distance", settings_.vr_distance,
                                     {{40, "40 cm"}, {50, "50 cm"}, {70, "70 cm"}, {100, "1 m"}, {150, "1.5 m"}, {200, "2 m"}}));
@@ -841,6 +843,15 @@ private:
         if (arg(0) == "toggle") toggle_menu();
         else if (menu_key(SDL_GetScancodeFromName(arg(0).c_str()), k)) menu_.key(k);
         else { bad_script(e); return; }
+      } else if (e.cmd == "set") {
+        bool known = false;
+        settings_.each([&](const char* key, int& value, int least, int most) {
+          if (arg(0) != key) return;
+          value = std::clamp(num(1), least, most);
+          known = true;
+        });
+        if (!known) { bad_script(e); return; }
+        apply_settings();
       } else if (e.cmd == "ram") {
         std::ofstream out(arg(0), std::ios::binary);
         out.write(reinterpret_cast<const char*>(m_.ram), std::streamsize(m_.ram_size));

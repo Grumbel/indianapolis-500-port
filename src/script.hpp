@@ -11,6 +11,7 @@
 //   save <file>   load <file> (savestates)
 //   pad <steer -1..1> <throttle 0..1> <brake 0..1> (kept until changed)
 //   menu toggle|<key name> (the port's menu; headless, the game goes on)
+//   set <setting> <number> (as in the settings file)
 //   ram <file>   profile <file> (first use starts it, the second writes it)
 #pragma once
 

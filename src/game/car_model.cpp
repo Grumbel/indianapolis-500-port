@@ -104,6 +104,7 @@ Mesh car_mesh() {
   }
   b.face({{-36.6f, 0, 15.7f}, {-41, 0, 16}, {-37.6f, 0, 4.9f}, {-33.4f, 0, 6.6f}}, SECOND);  // the wing's support
   for (Vertex& v : b.mesh.vertices) v.kind = 3;
+  b.mesh.smooth(0.9f);
   return b.mesh;
 }
 

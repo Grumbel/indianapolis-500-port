@@ -21,7 +21,7 @@ having the focus, the keyboard does not. The controllers of the headset are not 
   (docs/graphics.md), once for each eye from its own place. Nothing in it is a flat trick,
   except the clouds and the pit crews, so depth is right at any distance. One meter is 19.685 units
   of the game; the distance of the eyes is the headset's.
-- The game's own screen (cockpit, mirrors, lap information, text) is a flat picture in
+- The game's own screen (cockpit with its mirrors, lap information, text) is a flat picture in
   front of the seat, transparent where the 3D view is. In directions it is
   where the original has it, so the cockpit fits the road.
 - Menus and everything without a 3D view: the screen, 2.4 m wide at 2 m.

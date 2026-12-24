@@ -39,6 +39,25 @@ inline View screen_view(const game::Camera& c) {
   return v;
 }
 
+// The mirrors: glass 40 lores pixels wide at the left and right edge of the
+// screen, 6 lines above and 9 below the horizon. As in the original ($937b2) both
+// belong to one picture of what is behind, 80 pixels wide. The original places cars
+// with a focal length of 18 pixels, but they are as large as with 25 to 36.
+constexpr int GLASS_W = 40, GLASS_TOP = 150, GLASS_H = 15;
+inline View mirror_view(const game::Camera& c, bool right) {
+  constexpr float PIXEL = 1.0f / 28, LINE = 1.2f / 28;
+  View v;
+  v.eye = c.at;
+  set_direction(v, c);
+  v.forward = v.forward * -1;  // but the right side stays on the right
+  v.left = right ? 0 : -GLASS_W * PIXEL;
+  v.right_edge = right ? GLASS_W * PIXEL : 0;
+  v.top = 6 * LINE;
+  v.bottom = v.top - GLASS_H * LINE;
+  v.pixel = PIXEL / 2;
+  return v;
+}
+
 // An eye of a headset, relative to the seat: x to the right, y up, z forward.
 struct Eye {
   game::Vec3 right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, 1};

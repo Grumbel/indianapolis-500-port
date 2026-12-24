@@ -9,6 +9,7 @@
 #include "game/scene.hpp"
 #include "gl/view.hpp"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -18,6 +19,8 @@ namespace gl {
 struct Look {
   int haze = 1;  // 0 = off, 1 = light, 2 = strong
   bool shadows = true;
+  int lighting = 2;     // 0 = off, 1 = flat, 2 = smooth
+  bool mirrors = true;  // with the 3D scene instead of the original's picture
 };
 
 // How things are arranged around the driver in a headset.
@@ -46,7 +49,7 @@ public:
 
   // For a headset: prepare() once per picture, then draw_eye() for each eye.
   // It returns the framebuffer with the w x h picture, valid until the next.
-  void prepare(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot);
+  void prepare(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look);
   unsigned draw_eye(const Eye& eye, Look look, const Room& room, int w, int h);
   // The middle of the last picture, to fill the window.
   void mirror(int w, int h);
@@ -67,9 +70,14 @@ private:
   // Renders to resolved_ at w_ x h_.
   void render(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look, int w, int h);
 
+  // Looks through the glass: are the mirrors on the screen?
+  bool find_mirrors(const amiga::Machine& machine, const game::Scene& scene) const;
+  void draw_mirror(bool right, Look look, int x, int y, int w, int h);
+  void resize_mirrors(int w, int h);
   void begin_picture(int w, int h);  // clears multisampled_
   void resolve();                    // copies it to resolved_ and goes on there
-  void draw_panel(const Eye& eye, unsigned tex, float distance, float left, float right, float top, float bottom);
+  void draw_panel(const Eye& eye, unsigned tex, float distance, float left, float right, float top, float bottom,
+                  std::array<float, 4> part = {0, 0, 1, 1});  // of the texture: left, top, right, bottom
   void upload_world(const game::SceneCapture& capture);
   void upload_palette(const amiga::Machine& machine, const game::World& world);
   void upload_moving(const game::Snapshot& snapshot);
@@ -81,6 +89,9 @@ private:
   int samples_;
   int w_ = 0, h_ = 0;
   Target multisampled_, resolved_;
+  Target mirrors_multisampled_, mirrors_resolved_;  // for headsets: both next to each other
+  unsigned mirrors_tex_ = 0;
+  int mirrors_w_ = 0, mirrors_h_ = 0;
   unsigned scene_program_ = 0, screen_program_ = 0, panel_program_ = 0, empty_vao_ = 0;
   Buffer world_, moving_, car_;
   Range sky_, ground_, banking_, markings_, solid_, lines_, trees_;       // in world_
@@ -92,6 +103,7 @@ private:
   uint32_t sky_color_ = 0;
   std::vector<uint32_t> crowd_palette_;
   bool menu_ = false;
+  bool in_mirrors_ = false, mirrors_ready_ = false;  // since prepare(): they are seen, and are in mirrors_tex_
   bool in_scene_ = false;  // since prepare(): there is a 3D view
   game::Camera camera_;
   std::vector<uint32_t> pixels_;

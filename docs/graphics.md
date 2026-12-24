@@ -121,6 +121,15 @@ The track is one true-scale 3D model of the Indianapolis Motor Speedway:
   sections of the track; `$9d4a2`…`$9df8a` have the ground and walls per
   section and detail level.
 
+### Mirrors
+
+Both show parts of one picture, 80x11 pixels at `$78514`: two lines of sky, then road
+(`$95648`), and the pictures of cars less than 800 units behind (`$9531e`). `$956ca` copies the left
+half to the left mirror and the right half to the right one. Positions in it are computed with a focal length
+of 18 pixels (`$937b2`; 130° in all), the size and side of the cars with about twice that.
+The glass is 40 pixels wide at each edge of the screen, lines 150–164; the first four
+lines are always sky, which is how the renderer knows that there are mirrors.
+
 ### How real is it?
 
 All static things and all positions are real 3D. These are tricks that only
@@ -136,6 +145,8 @@ work on a flat screen, and what the renderer does instead:
 | Lines (posts, wires, trunks) are one pixel wide at any distance | 2 units thick, fading out when thinner than a pixel |
 | Trees and smoke have every other pixel missing | half transparent |
 | Pit crews are flat figures facing the track | the same |
+| Mirrors have only cars, sky and road | the whole scene, 110° wide in all |
+| All faces of a color look the same | light from the sun that also makes the shadows: per face, or smoothed over edges of less than 50° (29° for the track); walls get a third of it, to stay white. Flat ground keeps the original's color |
 | Clouds and horizon are infinitely far | the same |
 
 ## The OpenGL renderer
@@ -164,4 +175,5 @@ The emulated game is left alone, it draws its own picture as before.
 - Haze mixes the sky's color in with distance; each car casts a black shadow,
   its model pressed flat on the track along the sunlight. Both are not in the original.
 
-The mirrors are still the original's.
+The mirrors are the same scene seen backward (`mirror_view`), drawn where the glass is; for a headset
+they are a texture on it.

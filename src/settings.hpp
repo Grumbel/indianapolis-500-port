@@ -15,6 +15,8 @@ struct Settings {
   int smooth = 1;       // motion between the game's pictures
   int haze = 1;         // 0 = off, 1 = light, 2 = strong
   int shadows = 1;
+  int lighting = 2;     // 0 = none, as the original, 1 = flat, 2 = smooth
+  int mirrors = 1;      // draw them with OpenGL, too
   int cpu_speed = 8;
   int swap_triggers = 0;  // 0: left = throttle, right = brake
   int steering = 100;     // percent
@@ -27,6 +29,8 @@ struct Settings {
     f("smooth", smooth, 0, 1);
     f("haze", haze, 0, 2);
     f("shadows", shadows, 0, 1);
+    f("lighting", lighting, 0, 2);
+    f("mirrors", mirrors, 0, 1);
     f("cpu_speed", cpu_speed, 1, 16);
     f("swap_triggers", swap_triggers, 0, 1);
     f("steering", steering, 40, 200);

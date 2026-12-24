@@ -43,7 +43,8 @@ antialiasing (`--msaa N`), from a model of the whole track that is read from the
 game's data. Motion is smooth, although the game itself makes only 15 steps per
 second; cars are 3D models recovered from the original's pictures, with shadows, and haze shows how far away things
 are. All of this can be changed under "Graphics" in the menu (F12). Cockpit,
-mirrors, text and menus stay as they are.
+text and menus stay as they are. The mirrors show the 3D scene, and the sun gives cars and track
+some shape ("Lighting": original, flat or smooth).
 Alt+G switches between this and the original's picture; `--no-opengl` does
 without OpenGL.
 
