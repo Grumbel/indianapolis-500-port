@@ -9,7 +9,11 @@ Interceptor port, whose 68000 core and blitter logic are used here.
 - `src/amiga/machine.*` – scheduler (one scanline at a time), interrupts, bus,
   registers, keyboard, disk DMA, boot stub; `display.cpp`, `blitter.cpp`,
   `paula.cpp`, `cia.*`, `floppy.*` – the chips.
-- `src/main.cpp` – SDL2 front end, options, scripted input, disk copy saving.
+- `src/amiga/savestate.cpp` – savestates. New machine state must be added there
+  (and `VERSION` increased). `src/slots.hpp` is the file format.
+- `src/main.cpp` – SDL2 front end, options, scripted input, disk copy saving;
+  `src/menu.hpp`, `src/settings.hpp` – the port's menu and its settings.
+- `src/game/locate.*` finds the game's code, `controls.*` injects analog input.
 - `src/game/scene.*` – reads the 3D scene out of the running game and tracks
   which pixels are 2D overlay; `src/gl/renderer.*` draws both with OpenGL.
 - `docs/graphics.md` – the game's 3D graphics: formats, routines, addresses.

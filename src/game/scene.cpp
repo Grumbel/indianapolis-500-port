@@ -3,6 +3,8 @@
 
 #include "game/scene.hpp"
 
+#include "game/locate.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -10,11 +12,8 @@ namespace game {
 
 namespace {
 
-// Addresses of the game's routines when loaded by the emulated machine with
-// 1 MB of chip RAM. The code is relocatable: all are used relative to where
-// the point transform is found. The first word of each is checked.
+// Routines, see game/locate.hpp. The first word of each is checked.
 enum : uint32_t {
-  POINT_TRANSFORM = 0x9362C,
   VIEW_SETUP      = 0x9334C,  // camera position and angles in d0-d5
   BACKGROUND      = 0x94CC6,
   POLYLINES_TRACK = 0x9CAA6,
@@ -58,9 +57,6 @@ constexpr CarPictures CARS_NEAR = {0xA95A4, 0xA9558, 64, 21, 500};    // seen fr
 constexpr CarPictures CARS_HIGH = {0xA9760, 0xA9714, 128, 11, 3000};  // seen from above
 constexpr uint32_t REF_PATTERNS[PATTERNS] = {0x94474, 0x94486, 0x94492};
 
-constexpr int CODE_BYTES = 86;
-constexpr uint64_t CODE_HASH = 0xFAEA72B15287ED3Eull;
-
 constexpr int SKY = 11, GROUND = 7;
 // The original rounds towards the center at line 62: half a line on average.
 // Pixels per unit of x/z and y/z, and the center of the view.
@@ -69,12 +65,6 @@ constexpr float SCALE_X = 160, SCALE_Y = 62, CENTER_X = 160, CENTER_Y = 62.5f;
 constexpr float STRETCH_Y = 17617.0f / 8192;
 constexpr float NEAR = 0.5f;
 constexpr float MIN_THICKNESS = 0.8f;  // of polygons, in lores pixels
-
-uint64_t fnv(const uint8_t* p, int n) {
-  uint64_t h = 0xCBF29CE484222325ull;
-  for (int i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
-  return h;
-}
 
 uint8_t opacity(int pattern) {
   // Solid and the dither patterns with 1/2, 1/4 and 1/8 of the pixels set.
@@ -85,36 +75,28 @@ uint8_t opacity(int pattern) {
 }  // namespace
 
 SceneCapture::SceneCapture(amiga::Machine& machine) : m_(machine) {
-  m_.set_observer(this);
+  m_.add_observer(this);
 }
 
 bool SceneCapture::find_code() {
-  const uint8_t* ram = m_.ram;
-  for (uint32_t a = 0; a + CODE_BYTES < m_.ram_size; a += 2) {
-    if (ram[a] != 0xD8 || ram[a + 1] != 0x59 || ram[a + 2] != 0xDA || ram[a + 3] != 0x59) continue;
-    if (fnv(ram + a, CODE_BYTES) != CODE_HASH) continue;
-    delta_ = a - POINT_TRANSFORM;
-    for (const Hook& h : HOOKS)
-      if (m_.read16(code(h.addr)) != h.opcode) return false;
-    return true;
-  }
-  return false;
+  if (!find_game(m_, delta_)) return false;
+  return std::all_of(std::begin(HOOKS), std::end(HOOKS), [this](const Hook& h) { return m_.read16(code(h.addr)) == h.opcode; });
 }
 
 void SceneCapture::detach() {
   attached_ = drawing_ = false;
   current_ = nullptr;
   scenes_[0] = scenes_[1] = Scene{};
-  m_.clear_hooks();
+  m_.clear_hooks(this);
   m_.watch_size = 0;
 }
 
 void SceneCapture::update() {
   if (attached_) {
-    if (fnv(m_.ram + code(POINT_TRANSFORM), CODE_BYTES) != CODE_HASH) detach();
+    if (!game_at(m_, delta_)) detach();
   } else if (m_.frame_count() % 30 == 0 && find_code()) {
     attached_ = true;
-    for (const Hook& h : HOOKS) m_.hook(code(h.addr));
+    for (const Hook& h : HOOKS) m_.hook(this, code(h.addr));
   }
 }
 
@@ -153,7 +135,7 @@ void SceneCapture::enter_drawing() {
   drawing_ = true;
   return_sp_ = m_.cpu.a[7] + 4;
   return_pc_ = m_.read32(m_.cpu.a[7]) & 0xFFFFFF;
-  m_.hook(return_pc_);
+  m_.hook(this, return_pc_);
 }
 
 void SceneCapture::memory_write(uint32_t addr, uint16_t opaque) {

@@ -11,6 +11,8 @@
 
 namespace amiga {
 
+class State;
+
 constexpr size_t ADF_SIZE = 901120;
 
 // Reads an ADF, or the first *.adf inside a ZIP archive. Empty on failure,
@@ -36,6 +38,9 @@ public:
   // Store the sectors contained in raw MFM data written at the current track.
   // Returns the number of sectors written.
   int write_track(const std::vector<uint16_t>& raw);
+
+  // Mechanics only, not the disk.
+  void serialize(State& state);
 
   int track() const { return cylinder_ * 2 + side_; }
   uint64_t writes = 0;  // sectors written since the image was inserted

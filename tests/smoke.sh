@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Runs the race scenario headless in NTSC, PAL and with OpenGL and leaves
-# screenshots. The OpenGL run must not change what the emulated machine shows.
+# screenshots. The OpenGL run must not change what the emulated machine shows,
+# and a savestate must go on exactly like the run it was made in.
 # Usage: tests/smoke.sh DISK [OUTDIR]     (INDY500 names the program to test)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,6 +26,8 @@ for video in ntsc pal opengl; do
       sed -E 's/^([0-9]+) shot (race.)\.ppm$/&\n\1 glshot \2-gl.ppm/' "$script" > script.txt
       script=script.txt
       shots+=(race1-gl race2-gl)
+      printf '7600 save race.state\n7899 ram race.ram\n' >> script.txt
+      sort -n -s -o script.txt script.txt
     fi
     timeout 60 "$indy500" "${args[@]}" --script "$script" "$disk"
     for shot in "${shots[@]}"; do
@@ -38,4 +41,11 @@ for pid in "${pids[@]}"; do wait "$pid"; done
 for shot in question menu race1 race2; do
   cmp "$out/ntsc/$shot.ppm" "$out/opengl/$shot.ppm"
 done
+(
+  cd "$out/opengl"
+  printf '10 load race.state\n309 ram loaded.ram\n310 shot loaded.ppm\n311 quit\n' > load.txt
+  timeout 60 "$indy500" --headless --no-save --script load.txt "$disk"
+  cmp race.ram loaded.ram
+  cmp race2.ppm loaded.ppm
+)
 echo "PASS: screenshots in $out"

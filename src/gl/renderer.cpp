@@ -156,6 +156,7 @@ Renderer::Renderer(int samples) : samples_(samples) {
   screen_tex_ = texture();
   palette_tex_ = texture();
   pattern_tex_ = texture();
+  menu_tex_ = texture();
   f.GenVertexArrays(1, &empty_vao_);
   f.GenVertexArrays(1, &vao_);
   f.GenBuffers(1, &vbo_);
@@ -175,8 +176,8 @@ Renderer::~Renderer() {
   resize(0, 0);
   f.DeleteProgram(scene_program_);
   f.DeleteProgram(screen_program_);
-  const unsigned textures[] = {screen_tex_, palette_tex_, pattern_tex_}, vaos[] = {vao_, empty_vao_};
-  f.DeleteTextures(3, textures);
+  const unsigned textures[] = {screen_tex_, palette_tex_, pattern_tex_, menu_tex_}, vaos[] = {vao_, empty_vao_};
+  f.DeleteTextures(4, textures);
   f.DeleteVertexArrays(2, vaos);
   f.DeleteBuffers(1, &vbo_);
 }
@@ -291,6 +292,21 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
   f.UseProgram(screen_program_);
   f.BindVertexArray(empty_vao_);
   f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  if (menu_) {
+    f.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    f.ActiveTexture(GL_TEXTURE0);
+    f.BindTexture(GL_TEXTURE_2D, menu_tex_);
+    f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    f.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  }
+}
+
+void Renderer::set_menu(const uint32_t* pixels, int w, int h) {
+  menu_ = pixels != nullptr;
+  if (!menu_) return;
+  f.ActiveTexture(GL_TEXTURE0);
+  f.BindTexture(GL_TEXTURE_2D, menu_tex_);
+  f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
 }
 
 void Renderer::draw(const amiga::Machine& machine, const game::SceneCapture& capture, int w, int h, bool replace_view) {

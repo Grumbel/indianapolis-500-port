@@ -30,15 +30,16 @@ or, with CMake, SDL2 and zlib installed (`nix develop` provides them):
     cmake -B build && cmake --build build
     ./build/indy500 'Indianapolis 500 ….zip'
 
-`--help` lists the options. `--disk-speed 10` shortens loading,
-`--cpu-speed 4` gives the 3D view a higher frame rate than an Amiga 500 could.
+`--help` lists the options. `--disk-speed 10` shortens loading. The processor
+runs at 8 times the speed of an Amiga 500 unless changed in the menu or with
+`--cpu-speed 1`: the original drew only 4 or 5 pictures per second.
 
 ### OpenGL
 
-`--opengl` draws the 3D view with OpenGL 3.3 at the resolution of the window,
-with antialiasing (`--msaa N`). Cockpit, mirrors, text and menus stay as they
-are. Alt+G switches between this and the original's picture. The frame rate is
-still that of the game: combine it with `--cpu-speed 4` or more.
+The 3D view is drawn with OpenGL 3.3 at the resolution of the window, with
+antialiasing (`--msaa N`). Cockpit, mirrors, text and menus stay as they are.
+Alt+G switches between this and the original's picture; `--no-opengl` does
+without OpenGL.
 [docs/graphics.md](docs/graphics.md) describes how the original draws and how
 this works.
 
@@ -52,15 +53,28 @@ The game reads the Amiga keyboard, mouse and joystick:
 | Return, mouse click | select, "click to drive" |
 | Space, Return | in the pits: choose, change |
 | F1–F10, `,` `.` | car adjustments |
-| Gamepad stick or d-pad, A / B | joystick, fire button |
-| Click into the window / F12 | capture / release the mouse |
+| Click into the window | capture the mouse |
+| F12 | the port's menu: savestates, graphics, controls; releases the mouse |
 | F11 or Alt+Return | full screen |
-| Alt+G | with `--opengl`: original / OpenGL 3D view |
+| Alt+G | original / OpenGL 3D view |
+
+| Gamepad | |
+|---|---|
+| Left stick | analog steering, finer at high speed; joystick in menus |
+| Left / right trigger | throttle / brake, analog (can be swapped in the menu) |
+| D-pad, A, B | joystick; full throttle, brake |
+| X | hold the speed (key C); in menus Space |
+| Y, Back, shoulder buttons | Return, Escape, `,` and `.` |
+| Start | the port's menu |
 
 Before the first drive the game asks a question about a pictured car, to be
 looked up in the original manual. The `[a]` and `[a2]` dumps take any answer.
 
 ## Saving
+
+**Savestates**: "Save state" and "Load state" in the menu, ten slots with date
+and picture, kept per disk in `$XDG_DATA_HOME/indianapolis500/states/`. They do
+not contain the disk: loading one keeps what the game saved in the meantime.
 
 The game saves to its own disk. The image you pass is never modified; changes
 go to a copy in `$XDG_DATA_HOME/indianapolis500/` (usually

@@ -10,6 +10,7 @@
 #include "amiga/floppy.hpp"
 #include "m68k/cpu.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -26,6 +27,7 @@ constexpr int FB_W = 640, FB_H = 200;
 constexpr int FB_HSTART = 0x81, FB_VSTART = 0x2C;
 
 enum class Video { NTSC, PAL };
+constexpr int MAX_CPU_SPEED = 16;
 
 class Host {
 public:
@@ -37,7 +39,7 @@ public:
 
 class Machine;
 
-// Watches the running program without changing what it does.
+// Watches the running program.
 class Observer {
 public:
   virtual ~Observer() = default;
@@ -45,7 +47,7 @@ public:
   virtual void execute(Machine& machine, uint32_t pc) = 0;
   // A word in the watched memory range is written. `opaque` has the bits whose
   // new value does not depend on what was there before.
-  virtual void memory_write(uint32_t addr, uint16_t opaque) = 0;
+  virtual void memory_write(uint32_t /*addr*/, uint16_t /*opaque*/) {}
 };
 
 // How a line of the framebuffer was displayed.
@@ -80,9 +82,18 @@ public:
   // XRGB pixels; the top byte is 255 where a hardware sprite is on top.
   const std::array<LineInfo, FB_H>& lines() const { return line_info_; }
 
-  void set_observer(Observer* observer) { observer_ = observer; hooks_.assign(ram_size / 2, 0); }
-  void hook(uint32_t pc) { if (pc / 2 < hooks_.size()) hooks_[pc / 2] = 1; }
-  void clear_hooks() { hooks_.assign(hooks_.size(), 0); }
+  // Up to 8; each gets only the hooks it asked for.
+  void add_observer(Observer* observer) { observers_.push_back(observer); hooks_.resize(ram_size / 2); }
+  void hook(const Observer* observer, uint32_t pc) { if (pc / 2 < hooks_.size()) hooks_[pc / 2] |= bit(observer); }
+  void clear_hooks(const Observer* observer) { for (uint8_t& h : hooks_) h &= uint8_t(~bit(observer)); }
+
+  // Savestates hold everything but the contents of the disk, so that loading
+  // an old one does not take back what the game has saved since. Only between
+  // two frames. If loading fails, nothing changes.
+  std::vector<uint8_t> save_state();
+  bool load_state(std::vector<uint8_t> data);
+  int cpu_speed() const { return config_.cpu_speed; }
+  void set_cpu_speed(int speed);
 
   void key(uint8_t rawkey, bool down);
   void mouse_move(int dx, int dy);
@@ -103,6 +114,12 @@ public:
   Floppy floppy;
 
 private:
+  uint8_t bit(const Observer* o) const {
+    return uint8_t(1 << (std::find(observers_.begin(), observers_.end(), o) - observers_.begin()));
+  }
+  void set_video(Video video);
+  void serialize(State& state);
+
   enum IntBit : uint16_t {
     INT_DSKBLK = 1 << 1, INT_PORTS = 1 << 3, INT_COPER = 1 << 4, INT_VERTB = 1 << 5,
     INT_BLIT = 1 << 6, INT_AUD0 = 1 << 7, INT_DSKSYN = 1 << 12, INT_EXTER = 1 << 13,
@@ -180,8 +197,8 @@ private:
   std::vector<uint8_t> chip_;
   std::vector<uint32_t> fb_;
   std::array<LineInfo, FB_H> line_info_{};
-  Observer* observer_ = nullptr;
-  std::vector<uint8_t> hooks_;
+  std::vector<Observer*> observers_;
+  std::vector<uint8_t> hooks_;  // per instruction word, one bit for each observer
   bool blitting_ = false;  // the blitter reports its writes itself
   bool halted_ = false;
 

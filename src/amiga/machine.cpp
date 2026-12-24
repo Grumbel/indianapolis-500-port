@@ -27,11 +27,8 @@ Machine::Machine(const Config& config)
     : config_(config), chip_(CHIP_SIZE), fb_(size_t(FB_W) * FB_H) {
   ram = chip_.data();
   ram_size = CHIP_SIZE;
-  bool pal = config.video == Video::PAL;
-  clock_hz_ = pal ? 7093790.0 : 7159090.0;
-  line_clocks_ = pal ? 454 : 455;
-  lines_ = pal ? 313 : 263;
-  config_.cpu_speed = std::clamp(config.cpu_speed, 1, 16);
+  set_video(config.video);
+  config_.cpu_speed = std::clamp(config.cpu_speed, 1, MAX_CPU_SPEED);
   config_.disk_speed = std::clamp(config.disk_speed, 1, 100);
   cpu.bus = this;
   cpu.line_a = [this](m68k::Cpu&, uint16_t op) { return op == EXEC_TRAP && exec_call(); };
@@ -40,6 +37,14 @@ Machine::Machine(const Config& config)
     for (int i = 0; i < 8; ++i) fprintf(stderr, "  d%d=%08x a%d=%08x\n", i, c.d[i], i, c.a[i]);
     halted_ = true;
   };
+}
+
+void Machine::set_video(Video video) {
+  const bool pal = video == Video::PAL;
+  config_.video = video;
+  clock_hz_ = pal ? 7093790.0 : 7159090.0;
+  line_clocks_ = pal ? 454 : 455;
+  lines_ = pal ? 313 : 263;
 }
 
 void Machine::log(const char* fmt, ...) {
@@ -145,7 +150,11 @@ void Machine::run_line() {
       cpu.cycles = blit_busy_ ? std::clamp(blit_done_, cpu.cycles + 4, end) : end;
       continue;
     }
-    if (observer_ && cpu.pc / 2 < hooks_.size() && hooks_[cpu.pc / 2]) [[unlikely]] observer_->execute(*this, cpu.pc);
+    if (cpu.pc / 2 < hooks_.size() && hooks_[cpu.pc / 2]) [[unlikely]] {
+      const uint8_t who = hooks_[cpu.pc / 2];
+      for (size_t i = 0; i < observers_.size(); ++i)
+        if (who & (1 << i)) observers_[i]->execute(*this, cpu.pc);
+    }
     if (profile) [[unlikely]] step_profiled();
     else cpu.step();
   }
@@ -195,9 +204,11 @@ bool Machine::write_profile(const std::string& path) const {
 // ---- bus -----------------------------------------------------------------
 
 void Machine::watched_write(uint32_t addr, int bytes) {
-  if (blitting_ || !observer_) return;
-  if (bytes == 1) observer_->memory_write(addr & ~1u, (addr & 1) ? 0x00FF : 0xFF00);
-  else for (int i = 0; i < bytes; i += 2) observer_->memory_write(addr + uint32_t(i), 0xFFFF);
+  if (blitting_) return;
+  for (Observer* o : observers_) {
+    if (bytes == 1) o->memory_write(addr & ~1u, (addr & 1) ? 0x00FF : 0xFF00);
+    else for (int i = 0; i < bytes; i += 2) o->memory_write(addr + uint32_t(i), 0xFFFF);
+  }
 }
 
 uint8_t Machine::io_read8(uint32_t addr) {

@@ -1,0 +1,59 @@
+// SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// What the menu can change, and the file it is kept in ("key=value" lines).
+#pragma once
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+struct Settings {
+  int new_view = 1;     // draw the 3D view with OpenGL
+  int smooth = 1;       // motion between the game's pictures
+  int haze = 1;         // 0 = off, 1 = light, 2 = strong
+  int shadows = 1;
+  int cpu_speed = 8;
+  int swap_triggers = 0;  // 0: left = throttle, right = brake
+  int steering = 100;     // percent
+
+  // Calls f(key, value, least, most) for each.
+  template <class F> void each(F f) {
+    f("new_view", new_view, 0, 1);
+    f("smooth", smooth, 0, 1);
+    f("haze", haze, 0, 2);
+    f("shadows", shadows, 0, 1);
+    f("cpu_speed", cpu_speed, 1, 16);
+    f("swap_triggers", swap_triggers, 0, 1);
+    f("steering", steering, 40, 200);
+  }
+
+  void load(const std::filesystem::path& path) {
+    std::ifstream in(path);
+    for (std::string line; std::getline(in, line);) {
+      const size_t eq = line.find('=');
+      if (eq == std::string::npos) continue;
+      each([&](const char* key, int& value, int least, int most) {
+        if (line.compare(0, eq, key) == 0) value = std::clamp(std::atoi(line.c_str() + eq + 1), least, most);
+      });
+    }
+  }
+  bool save(const std::filesystem::path& path) {
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream out(path);
+    each([&](const char* key, int& value, int, int) { out << key << "=" << value << "\n"; });
+    return bool(out.flush());
+  }
+};
+
+// $XDG_<name>_HOME/indianapolis500, or below the home directory; empty if unknown.
+inline std::filesystem::path user_dir(const char* variable, const char* fallback) {
+  const char* xdg = std::getenv(variable);
+  const char* home = std::getenv("HOME");
+  if (xdg && *xdg) return std::filesystem::path(xdg) / "indianapolis500";
+  if (home && *home) return std::filesystem::path(home) / fallback / "indianapolis500";
+  return {};
+}

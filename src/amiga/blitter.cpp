@@ -22,7 +22,7 @@ void Machine::blit(int w, int h) {
       uint32_t(sign * int16_t(reg(0x060) & 0xFFFE)), uint32_t(sign * int16_t(reg(0x066) & 0xFFFE))};
   uint16_t aold = 0, bold = 0;
   bool zero = true;
-  auto watched = [this](uint32_t addr) { return observer_ && addr - watch_start < watch_size; };
+  auto watched = [this](uint32_t addr) { return addr - watch_start < watch_size; };
   for (int y = 0; y < h; ++y) {
     bool carry = con1 & 4;
     for (int x = 0; x < w; ++x) {
@@ -50,7 +50,7 @@ void Machine::blit(int w, int h) {
         uint16_t opaque = 0xFFFF;
         if (!fill && back_b) opaque = uint16_t(~(blitter_minterm(lf, as, 0, blt_dat_[2]) ^ blitter_minterm(lf, as, 0xFFFF, blt_dat_[2])));
         else if (!fill && back_c) opaque = uint16_t(~(blitter_minterm(lf, as, bs, 0) ^ blitter_minterm(lf, as, bs, 0xFFFF)));
-        observer_->memory_write(blt_pt_[3], opaque);
+        for (Observer* o : observers_) o->memory_write(blt_pt_[3], opaque);
       }
       if (use[3]) { write16(blt_pt_[3], d); blt_pt_[3] += inc; }
     }
@@ -97,8 +97,9 @@ void Machine::blit_line(int len) {
     sign = err < 0;
     bshift = (bshift - 1) & 15;
     if ((con0 & 0x100) && draw) {
-      if (observer_ && at - watch_start < watch_size) [[unlikely]]
-        observer_->memory_write(at, uint16_t(~(blitter_minterm(lf, a, b, 0) ^ blitter_minterm(lf, a, b, 0xFFFF))));
+      if (at - watch_start < watch_size) [[unlikely]]
+        for (Observer* o : observers_)
+          o->memory_write(at, uint16_t(~(blitter_minterm(lf, a, b, 0) ^ blitter_minterm(lf, a, b, 0xFFFF))));
       write16(at, d);
     }
     dpt = cpt;

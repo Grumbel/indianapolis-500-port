@@ -50,6 +50,8 @@ public:
   // Call once per video frame: finds the game in memory once it is loaded.
   void update();
   bool attached() const { return attached_; }
+  // The machine's state was replaced: forget everything.
+  void reset() { detach(); }
 
   // The scene in the buffer at this address, or null.
   const Scene* scene(uint32_t buffer) const;

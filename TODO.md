@@ -6,4 +6,4 @@
 - Dumps that boot through other AmigaOS calls (see README).
 - `--opengl`: mirrors and cockpit are still low resolution; widescreen; motion
   between the game's pictures; skip the original's drawing to save CPU time.
-- Later: save states, analog steering, native code.
+- Later: native code.

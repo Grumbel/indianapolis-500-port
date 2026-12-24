@@ -9,6 +9,8 @@
 
 namespace amiga {
 
+class State;
+
 class Cia {
 public:
   enum Irq : uint8_t { TA = 1, TB = 2, ALARM = 4, SP = 8, FLAG = 16 };
@@ -25,6 +27,7 @@ public:
   void write(int reg, uint8_t v);
 
   uint8_t sdr = 0;
+  void serialize(State& state);
   uint8_t cra() const { return timer_[0].cr; }
 
 private:

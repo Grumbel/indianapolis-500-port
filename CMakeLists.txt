@@ -24,12 +24,16 @@ add_library(amiga STATIC
   src/amiga/display.cpp
   src/amiga/floppy.cpp
   src/amiga/machine.cpp
-  src/amiga/paula.cpp)
+  src/amiga/paula.cpp
+  src/amiga/savestate.cpp)
 target_include_directories(amiga PUBLIC src)
 target_link_libraries(amiga PUBLIC ZLIB::ZLIB)
 target_compile_options(amiga PRIVATE -Wall -Wextra)
 
-add_library(game STATIC src/game/scene.cpp)
+add_library(game STATIC
+  src/game/controls.cpp
+  src/game/locate.cpp
+  src/game/scene.cpp)
 target_link_libraries(game PUBLIC amiga)
 target_compile_options(game PRIVATE -Wall -Wextra)
 

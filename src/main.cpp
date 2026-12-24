@@ -3,10 +3,14 @@
 
 // Indianapolis 500: The Simulation -- SDL2 front end.
 #include "amiga/machine.hpp"
+#include "game/controls.hpp"
 #include "game/scene.hpp"
 #include "gl/renderer.hpp"
 #include "keymap.hpp"
+#include "menu.hpp"
 #include "script.hpp"
+#include "settings.hpp"
+#include "slots.hpp"
 
 #include <SDL.h>
 #include <zlib.h>
@@ -30,8 +34,9 @@ constexpr const char* TITLE = "Indianapolis 500: The Simulation";
 struct Options {
   amiga::Machine::Config machine;
   std::string disk, script, wav, save_dir;
-  int scale = 3;
-  bool fullscreen = false, headless = false, save = true, opengl = false;
+  int scale = 3, cpu_speed = 0;
+  bool fullscreen = false, headless = false, save = true;
+  int opengl = -1;  // -1: if there is a window
   int msaa = 8;
   long frames = -1;
 };
@@ -43,14 +48,15 @@ void usage(FILE* out) {
           "DISK is the original game disk, an ADF image or a ZIP file with one inside.\n"
           "\n"
           "  --pal              50 Hz PAL Amiga (default: 60 Hz NTSC)\n"
-          "  --cpu-speed N      N times the speed of the Amiga 500's CPU (1-16, default 1)\n"
+          "  --cpu-speed N      N times the speed of the Amiga 500's CPU (1-16); changes the\n"
+          "                     setting in the menu (default there: 8; headless: 1)\n"
           "  --disk-speed N     N times the speed of the disk drive (1-100, default 1)\n"
           "  --scale N          window size, N x 320x240 (default 3)\n"
           "  --fullscreen       start in full screen (toggle: F11 or Alt+Return)\n"
-          "  --opengl           draw the 3D view with OpenGL at the window's resolution\n"
-          "                     (toggle: Alt+G)\n"
-          "  --msaa N           antialiasing samples for --opengl (1-16, default 8)\n"
-          "  --save-dir DIR     where changes to the disk are kept\n"
+          "  --no-opengl        show only the original's picture\n"
+          "  --opengl           use OpenGL also without a window\n"
+          "  --msaa N           antialiasing samples (1-16, default 8)\n"
+          "  --save-dir DIR     where changes to the disk and savestates are kept\n"
           "                     (default: $XDG_DATA_HOME/indianapolis500)\n"
           "  --no-save          discard changes to the disk\n"
           "\n"
@@ -115,18 +121,14 @@ public:
       fprintf(stderr, "indy500: %s: %s\n", opt.disk.c_str(), error.c_str());
       return false;
     }
-    if (!opt.save) return true;
-    fs::path dir = opt.save_dir;
-    if (dir.empty()) {
-      const char* xdg = getenv("XDG_DATA_HOME");
-      const char* home = getenv("HOME");
-      if (xdg && *xdg) dir = fs::path(xdg) / "indianapolis500";
-      else if (home) dir = fs::path(home) / ".local/share/indianapolis500";
-      else return true;
-    }
+    checksum_ = uint32_t(crc32(0, image.data(), uInt(image.size())));
+    const fs::path dir = opt.save_dir.empty() ? user_dir("XDG_DATA_HOME", ".local/share") : fs::path(opt.save_dir);
+    if (dir.empty()) return true;
     char name[32];
-    snprintf(name, sizeof name, "disk-%08lx.adf", crc32(0, image.data(), uInt(image.size())));
-    path_ = dir / name;
+    snprintf(name, sizeof name, "disk-%08x", checksum_);
+    states_ = dir / "states" / name;
+    if (!opt.save) return true;
+    path_ = dir / (std::string(name) + ".adf");
     if (!fs::exists(path_)) return true;
     std::vector<uint8_t> saved = amiga::load_disk_image(path_.string(), error);
     if (saved.empty()) {
@@ -153,25 +155,31 @@ public:
     if (!out || ec) fprintf(stderr, "indy500: cannot save the disk to %s\n", path_.c_str());
   }
 
+  uint32_t checksum() const { return checksum_; }
+  fs::path state(int slot) const { return states_.empty() ? states_ : states_ / ("slot-" + std::to_string(slot) + ".state"); }
+
 private:
-  fs::path path_;
+  fs::path path_, states_;
+  uint32_t checksum_ = 0;  // of the original disk
   uint64_t seen_ = 0, saved_ = 0;
   int idle_ = 0;
 };
 
 class Frontend : public amiga::Host {
 public:
-  Frontend(const Options& opt, amiga::Machine& machine) : opt_(opt), m_(machine) {}
+  Frontend(const Options& opt, amiga::Machine& machine, DiskStore& store)
+      : opt_(opt), m_(machine), store_(store), controls_(machine) {}
 
   ~Frontend() override {
     if (audio_) SDL_CloseAudioDevice(audio_);
     if (pad_) SDL_GameControllerClose(pad_);
+    if (menu_tex_) SDL_DestroyTexture(menu_tex_);
     if (tex_) SDL_DestroyTexture(tex_);
     if (ren_) SDL_DestroyRenderer(ren_);
     gl_.reset();
     if (context_) SDL_GL_DeleteContext(context_);
     if (win_) SDL_DestroyWindow(win_);
-    if (!opt_.headless || opt_.opengl) SDL_Quit();
+    if (!opt_.headless || use_gl_) SDL_Quit();
   }
 
   bool init() {
@@ -183,8 +191,16 @@ public:
       fprintf(stderr, "indy500: cannot write %s\n", opt_.wav.c_str());
       return false;
     }
+    use_gl_ = opt_.opengl < 0 ? !opt_.headless : opt_.opengl != 0;
+    if (!opt_.headless) {
+      const fs::path dir = user_dir("XDG_CONFIG_HOME", ".config");
+      if (!dir.empty()) settings_.load(settings_path_ = dir / "settings.conf");
+    }
+    if (opt_.cpu_speed) settings_.cpu_speed = opt_.cpu_speed;
+    else if (opt_.headless) settings_.cpu_speed = 1;
+    apply_settings();
     if (opt_.headless) {
-      if (!opt_.opengl) return true;
+      if (!use_gl_) return true;
       SDL_SetHint(SDL_HINT_VIDEODRIVER, "offscreen");  // SDL_VIDEODRIVER overrides this
       if (SDL_Init(SDL_INIT_VIDEO) != 0) return sdl_error("SDL_Init");
       return open_gl_window(SDL_WINDOW_HIDDEN);
@@ -192,7 +208,18 @@ public:
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) return sdl_error("SDL_Init");
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
     const Uint32 flags = SDL_WINDOW_RESIZABLE | (opt_.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-    if (!(opt_.opengl ? open_gl_window(flags) : open_window(flags))) return false;
+    if (use_gl_ && !open_gl_window(flags)) {
+      if (opt_.opengl > 0) return false;
+      fprintf(stderr, "indy500: continuing without OpenGL\n");
+      scene_.reset();
+      gl_.reset();
+      if (context_) SDL_GL_DeleteContext(context_);
+      if (win_) SDL_DestroyWindow(win_);
+      context_ = nullptr;
+      win_ = nullptr;
+      use_gl_ = false;
+    }
+    if (!use_gl_ && !open_window(flags)) return false;
     SDL_AudioSpec want{};
     want.freq = AUDIO_RATE;
     want.format = AUDIO_S16SYS;
@@ -214,7 +241,10 @@ private:
     // 320x200 fills a 4:3 screen on an NTSC monitor.
     SDL_RenderSetLogicalSize(ren_, 640, 480);
     tex_ = SDL_CreateTexture(ren_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, amiga::FB_W, amiga::FB_H);
-    return tex_ || sdl_error("SDL_CreateTexture");
+    menu_tex_ = SDL_CreateTexture(ren_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Menu::W, Menu::H);
+    if (!tex_ || !menu_tex_) return sdl_error("SDL_CreateTexture");
+    SDL_SetTextureBlendMode(menu_tex_, SDL_BLENDMODE_BLEND);
+    return true;
   }
 
   bool open_gl_window(Uint32 flags) {
@@ -235,43 +265,197 @@ private:
   }
 
 public:
-  int run(DiskStore& store) {
+  int run() {
     m_.set_host(this);
     while (!quit_ && !m_.halted()) {
       run_script();
       if (!opt_.headless) poll_events();
       if (quit_) break;
+      if (menu_.open() && !opt_.headless) {  // the game waits
+        present();
+        SDL_Delay(10);
+        next_frame_ = SDL_GetPerformanceCounter();
+        continue;
+      }
       if (scene_) scene_->update();
+      controls_.update();
       m_.run_frame();
-      store.update(m_.floppy);
+      store_.update(m_.floppy);
       if (opt_.frames >= 0 && m_.frame_count() >= uint64_t(opt_.frames)) break;
     }
-    store.update(m_.floppy, true);
+    store_.update(m_.floppy, true);
     return m_.halted() ? 1 : 0;
   }
 
   int audio_rate() const override { return AUDIO_RATE; }
 
-  void frame(const uint32_t* pixels, const int16_t* audio, size_t n) override {
+  void frame(const uint32_t*, const int16_t* audio, size_t n) override {
     wav_.add(audio, n);
     if (opt_.headless) return;
-    if (gl_) {
-      int w = 0, h = 0;
-      SDL_GL_GetDrawableSize(win_, &w, &h);
-      gl_->draw(m_, *scene_, w, h, smooth_);
-      SDL_GL_SwapWindow(win_);
-      pace(audio, n);
-      return;
-    }
-    SDL_UpdateTexture(tex_, nullptr, pixels, amiga::FB_W * 4);
-    SDL_SetRenderDrawColor(ren_, 0, 0, 0, 255);
-    SDL_RenderClear(ren_);
-    SDL_RenderCopy(ren_, tex_, nullptr, nullptr);
-    SDL_RenderPresent(ren_);
+    present();
     pace(audio, n);
   }
 
 private:
+  void present() {
+    if (gl_) {
+      int w = 0, h = 0;
+      SDL_GL_GetDrawableSize(win_, &w, &h);
+      gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
+      gl_->draw(m_, *scene_, w, h, settings_.new_view);
+      SDL_GL_SwapWindow(win_);
+      return;
+    }
+    SDL_UpdateTexture(tex_, nullptr, m_.framebuffer().data(), amiga::FB_W * 4);
+    SDL_SetRenderDrawColor(ren_, 0, 0, 0, 255);
+    SDL_RenderClear(ren_);
+    SDL_RenderCopy(ren_, tex_, nullptr, nullptr);
+    if (menu_.open()) {
+      SDL_UpdateTexture(menu_tex_, nullptr, menu_.draw().data(), Menu::W * 4);
+      SDL_RenderCopy(ren_, menu_tex_, nullptr, nullptr);
+    }
+    SDL_RenderPresent(ren_);
+  }
+
+  // ---- menu ---------------------------------------------------------------
+
+  void apply_settings() {
+    m_.set_cpu_speed(settings_.cpu_speed);
+    controls_.set_sensitivity(float(settings_.steering) / 100);
+  }
+
+  MenuItem choice(const char* text, int& value, std::vector<std::pair<int, const char*>> options) {
+    auto index = [options, &value] {
+      int best = 0;
+      for (int i = 0; i < int(options.size()); ++i)
+        if (options[size_t(i)].first <= value) best = i;
+      return best;
+    };
+    MenuItem item;
+    item.text = text;
+    item.value = [options, index] { return std::string(options[size_t(index())].second); };
+    item.change = [this, options, index, &value](int step) {
+      const int n = int(options.size());
+      value = options[size_t((index() + step + n) % n)].first;
+      apply_settings();
+      if (!settings_path_.empty() && !settings_.save(settings_path_)) menu_.message = "Cannot write " + settings_path_.string();
+    };
+    return item;
+  }
+
+  void toggle_fullscreen() {
+    bool full = SDL_GetWindowFlags(win_) & SDL_WINDOW_FULLSCREEN_DESKTOP;
+    SDL_SetWindowFullscreen(win_, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+  }
+
+  void open_menu() {
+    if (!opt_.headless) {
+      release_all();
+      m_.joystick(false, false, false, false, false);
+      controls_.set(0, 0, 0);
+      if (audio_) SDL_ClearQueuedAudio(audio_);
+    }
+    MenuPage page{"INDIANAPOLIS 500", {}};
+    page.items.push_back({.text = "Continue", .select = [this] { menu_.close(); }});
+    page.items.push_back({.text = "Load state", .select = [this] { open_slots(false); }});
+    page.items.push_back({.text = "Save state", .select = [this] { open_slots(true); }});
+    page.items.push_back({.text = "Graphics", .select = [this] { open_graphics(); }});
+    page.items.push_back({.text = "Controls", .select = [this] { open_controls(); }});
+    page.items.push_back(choice("Processor", settings_.cpu_speed,
+                                {{1, "Amiga 500"}, {2, "2x"}, {4, "4x"}, {8, "8x"}, {16, "16x"}}));
+    if (win_ && !opt_.headless) page.items.push_back({.text = "Full screen on / off", .select = [this] { toggle_fullscreen(); }});
+    page.items.push_back({.text = "Quit", .select = [this] { quit_ = true; }});
+    menu_.push(std::move(page));
+  }
+
+  void open_graphics() {
+    MenuPage page{"GRAPHICS", {}};
+    if (gl_) {
+      page.items.push_back(choice("3D view", settings_.new_view, {{0, "original"}, {1, "OpenGL"}}));
+    } else {
+      page.items.push_back({.text = "3D view", .value = [] { return std::string("original (no OpenGL)"); }});
+    }
+    menu_.push(std::move(page));
+  }
+
+  void open_controls() {
+    MenuPage page{"CONTROLS", {}};
+    page.items.push_back(choice("Triggers", settings_.swap_triggers, {{0, "LT throttle, RT brake"}, {1, "LT brake, RT throttle"}}));
+    page.items.push_back(choice("Stick steering", settings_.steering,
+                                {{40, "40%"}, {60, "60%"}, {80, "80%"}, {100, "100%"}, {130, "130%"}, {160, "160%"}, {200, "200%"}}));
+    page.items.push_back({.text = "Gamepad", .value = [this] {
+      const char* name = pad_ ? SDL_GameControllerName(pad_) : nullptr;
+      return std::string(name ? name : pad_ ? "connected" : "none").substr(0, 40);
+    }});
+    menu_.push(std::move(page));
+  }
+
+  static constexpr int SLOTS = 10;
+
+  void open_slots(bool saving) {
+    if (store_.state(1).empty()) { menu_.message = "No place for savestates: no home directory"; return; }
+    MenuPage page{saving ? "SAVE STATE" : "LOAD STATE", {}, last_slot_ - 1};
+    slots_.assign(SLOTS, {});
+    for (int i = 1; i <= SLOTS; ++i) {
+      StateHeader& h = slots_[size_t(i - 1)];
+      std::ifstream in(store_.state(i), std::ios::binary);
+      std::string when = "empty";
+      const bool there = in && read_state_header(in, h);
+      if (!there) h.time = 0;
+      else if (const std::time_t t = std::time_t(h.time); const std::tm* tm = std::localtime(&t)) {
+        char text[32];
+        std::strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", tm);
+        when = text;
+      }
+      MenuItem item;
+      item.text = (i < 10 ? " " : "") + std::to_string(i) + "  " + when;
+      item.picture = [this, i]() -> const uint32_t* { const StateHeader& s = slots_[size_t(i - 1)]; return s.time ? s.picture : nullptr; };
+      item.select = [this, i, saving] { saving ? save_slot(i) : load_slot(i); };
+      page.items.push_back(std::move(item));
+    }
+    overwrite_ = 0;
+    menu_.push(std::move(page));
+  }
+
+  void save_slot(int i) {
+    if (slots_[size_t(i - 1)].time && overwrite_ != i) {
+      overwrite_ = i;
+      menu_.message = "Slot " + std::to_string(i) + " is in use. Select again to replace it.";
+      return;
+    }
+    const std::string error = write_state(store_.state(i), m_, store_.checksum());
+    if (!error.empty()) { menu_.message = error; return; }
+    last_slot_ = i;
+    menu_.close();
+  }
+
+  void load_slot(int i) {
+    if (!slots_[size_t(i - 1)].time) { menu_.message = "This slot is empty."; return; }
+    const std::string error = load_state(store_.state(i));
+    if (!error.empty()) { menu_.message = error; return; }
+    last_slot_ = i;
+    menu_.close();
+  }
+
+  std::string load_state(const fs::path& path) {
+    const std::string error = read_state(path, m_, store_.checksum());
+    if (!error.empty()) return error;
+    if (scene_) scene_->reset();
+    for (bool& held : held_) held = false;
+    return "";
+  }
+
+  static bool menu_key(SDL_Scancode sc, Menu::Key& key) {
+    switch (sc) {
+      case SDL_SCANCODE_UP: case SDL_SCANCODE_KP_8: key = Menu::Key::Up; return true;
+      case SDL_SCANCODE_DOWN: case SDL_SCANCODE_KP_2: key = Menu::Key::Down; return true;
+      case SDL_SCANCODE_LEFT: case SDL_SCANCODE_KP_4: key = Menu::Key::Left; return true;
+      case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_KP_6: key = Menu::Key::Right; return true;
+      case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: key = Menu::Key::Select; return true;
+      case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: key = Menu::Key::Back; return true;
+      default: return false;
+    }
+  }
   static bool sdl_error(const char* what) {
     fprintf(stderr, "indy500: %s: %s\n", what, SDL_GetError());
     return false;
@@ -296,7 +480,7 @@ private:
   void set_grab(bool on) {
     grab_ = on;
     SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
-    SDL_SetWindowTitle(win_, on ? (std::string(TITLE) + "  [F12 releases the mouse]").c_str() : TITLE);
+    SDL_SetWindowTitle(win_, on ? (std::string(TITLE) + "  [F12: menu, releases the mouse]").c_str() : TITLE);
     if (!on) { m_.mouse_button(0, false); m_.mouse_button(1, false); }
   }
 
@@ -306,16 +490,18 @@ private:
       switch (e.type) {
         case SDL_QUIT: quit_ = true; break;
         case SDL_KEYDOWN: case SDL_KEYUP: {
-          if (e.key.repeat) break;
           bool down = e.type == SDL_KEYDOWN;
           SDL_Scancode sc = e.key.keysym.scancode;
+          if (Menu::Key k; menu_.open() && down && !(e.key.keysym.mod & KMOD_ALT) && menu_key(sc, k)) { menu_.key(k); break; }
+          if (e.key.repeat) break;
           if (down && (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
-            bool full = SDL_GetWindowFlags(win_) & SDL_WINDOW_FULLSCREEN_DESKTOP;
-            SDL_SetWindowFullscreen(win_, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+            toggle_fullscreen();
           } else if (down && gl_ && sc == SDL_SCANCODE_G && (e.key.keysym.mod & KMOD_ALT)) {
-            smooth_ = !smooth_;
+            settings_.new_view = !settings_.new_view;
           } else if (sc == SDL_SCANCODE_F12) {
-            if (down) set_grab(!grab_);
+            if (down) toggle_menu();
+          } else if (menu_.open()) {
+            break;
           } else if (int code = amiga_rawkey(sc); code >= 0 && held_[sc] != down) {
             held_[sc] = down;
             m_.key(uint8_t(code), down);
@@ -327,6 +513,7 @@ private:
           break;
         case SDL_MOUSEMOTION: if (grab_) move_mouse(e.motion.xrel, e.motion.yrel); break;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
+          if (menu_.open()) break;
           bool down = e.type == SDL_MOUSEBUTTONDOWN;
           if (!grab_) { if (down && e.button.button == SDL_BUTTON_LEFT) set_grab(true); break; }
           if (e.button.button == SDL_BUTTON_LEFT) m_.mouse_button(0, down);
@@ -339,19 +526,96 @@ private:
             SDL_GameControllerClose(pad_);
             pad_ = nullptr;
             m_.joystick(false, false, false, false, false);
+            controls_.set(0, 0, 0);
           }
+          break;
+        case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP:
+          if (pad_) pad_button(SDL_GameControllerButton(e.cbutton.button), e.type == SDL_CONTROLLERBUTTONDOWN);
           break;
       }
     }
-    if (pad_) {
-      auto axis = [this](SDL_GameControllerAxis a) { return SDL_GameControllerGetAxis(pad_, a); };
-      auto button = [this](SDL_GameControllerButton b) { return SDL_GameControllerGetButton(pad_, b) != 0; };
-      constexpr int DEAD = 12000;
-      int x = axis(SDL_CONTROLLER_AXIS_LEFTX), y = axis(SDL_CONTROLLER_AXIS_LEFTY);
-      m_.joystick(y < -DEAD || button(SDL_CONTROLLER_BUTTON_DPAD_UP), y > DEAD || button(SDL_CONTROLLER_BUTTON_DPAD_DOWN),
-                  x < -DEAD || button(SDL_CONTROLLER_BUTTON_DPAD_LEFT), x > DEAD || button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT),
-                  button(SDL_CONTROLLER_BUTTON_A) || button(SDL_CONTROLLER_BUTTON_B));
+    if (pad_) poll_pad();
+  }
+
+  void toggle_menu() {
+    if (menu_.open()) menu_.close();
+    else open_menu();
+  }
+
+  void pad_button(SDL_GameControllerButton b, bool down) {
+    if (b == SDL_CONTROLLER_BUTTON_START || b == SDL_CONTROLLER_BUTTON_GUIDE) {
+      if (down) toggle_menu();
+      return;
     }
+    if (menu_.open()) {
+      if (!down) return;
+      if (b == SDL_CONTROLLER_BUTTON_DPAD_UP) menu_.key(Menu::Key::Up);
+      if (b == SDL_CONTROLLER_BUTTON_DPAD_DOWN) menu_.key(Menu::Key::Down);
+      if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT) menu_.key(Menu::Key::Left);
+      if (b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) menu_.key(Menu::Key::Right);
+      if (b == SDL_CONTROLLER_BUTTON_A) menu_.key(Menu::Key::Select);
+      if (b == SDL_CONTROLLER_BUTTON_B) menu_.key(Menu::Key::Back);
+      if (!menu_.open()) pad_wait_ = true;
+      return;
+    }
+    // The rest of the buttons are keys.
+    SDL_Scancode sc = SDL_SCANCODE_UNKNOWN;
+    switch (b) {
+      case SDL_CONTROLLER_BUTTON_BACK: sc = SDL_SCANCODE_ESCAPE; break;
+      case SDL_CONTROLLER_BUTTON_Y: sc = SDL_SCANCODE_RETURN; break;
+      case SDL_CONTROLLER_BUTTON_X: sc = controls_.driving() ? SDL_SCANCODE_C : SDL_SCANCODE_SPACE; break;
+      case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: sc = SDL_SCANCODE_COMMA; break;
+      case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: sc = SDL_SCANCODE_PERIOD; break;
+      default: return;
+    }
+    if (!down) sc = pad_keys_[b];
+    pad_keys_[b] = down ? sc : SDL_SCANCODE_UNKNOWN;
+    if (int code = amiga_rawkey(sc); code >= 0 && held_[sc] != down) {
+      held_[sc] = down;
+      m_.key(uint8_t(code), down);
+    }
+  }
+
+  // Beyond the dead zone, 0 to 1 and finer around the center.
+  static float stick(int v) {
+    const float x = std::clamp((std::abs(float(v)) - 3500) / (32000 - 3500), 0.0f, 1.0f);
+    return std::copysign(x * (0.35f + 0.65f * x), float(v));
+  }
+
+  void poll_pad() {
+    auto axis = [this](SDL_GameControllerAxis a) { return SDL_GameControllerGetAxis(pad_, a); };
+    auto button = [this](SDL_GameControllerButton b) { return SDL_GameControllerGetButton(pad_, b) != 0; };
+    constexpr int DEAD = 12000;
+    const int x = axis(SDL_CONTROLLER_AXIS_LEFTX), y = axis(SDL_CONTROLLER_AXIS_LEFTY);
+    if (menu_.open()) {
+      const int dir = y < -DEAD * 3 / 2 ? 1 : y > DEAD * 3 / 2 ? 2 : x < -DEAD * 3 / 2 ? 3 : x > DEAD * 3 / 2 ? 4 : 0;
+      const Uint64 now = SDL_GetTicks64();
+      if (dir && (dir != pad_dir_ || now >= pad_repeat_)) {
+        pad_repeat_ = now + (dir != pad_dir_ ? 400 : 120);
+        constexpr Menu::Key KEYS[] = {Menu::Key::Up, Menu::Key::Down, Menu::Key::Left, Menu::Key::Right};
+        menu_.key(KEYS[dir - 1]);
+      }
+      pad_dir_ = dir;
+      return;
+    }
+    // The button that closed the menu is not for the game.
+    bool fire = button(SDL_CONTROLLER_BUTTON_A), second = button(SDL_CONTROLLER_BUTTON_B);
+    if (pad_wait_) {
+      if (fire || second) fire = second = false;
+      else pad_wait_ = false;
+    }
+    bool up = button(SDL_CONTROLLER_BUTTON_DPAD_UP), down = button(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+    bool left = button(SDL_CONTROLLER_BUTTON_DPAD_LEFT), right = button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+    if (controls_.driving()) {
+      auto trigger = [](int v) { return std::clamp((float(v) - 1500) / (32000 - 1500), 0.0f, 1.0f); };
+      float throttle = trigger(axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT)), brake = trigger(axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
+      if (settings_.swap_triggers) std::swap(throttle, brake);
+      controls_.set(stick(x), throttle, brake);
+      m_.joystick(up, down || second, left, right, fire);  // fire is full throttle
+      return;
+    }
+    controls_.set(0, 0, 0);
+    m_.joystick(up || y < -DEAD, down || y > DEAD, left || x < -DEAD, right || x > DEAD, fire || second);
   }
 
   // Window pixels to lores mouse counts, keeping the fraction.
@@ -405,8 +669,20 @@ private:
       } else if (e.cmd == "glshot") {
         if (!gl_) { bad_script(e); return; }
         const int w = 320 * opt_.scale, h = 240 * opt_.scale;
+        gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
         if (!write_ppm(arg(0), gl_->picture(m_, *scene_, w, h), w, h, 1))
           fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
+      } else if (e.cmd == "pad") {
+        auto value = [&arg](size_t i) { return float(std::atof(arg(i).c_str())); };
+        controls_.set(value(0), value(1), value(2));
+      } else if (e.cmd == "save" || e.cmd == "load") {
+        const std::string error = e.cmd == "save" ? write_state(arg(0), m_, store_.checksum()) : load_state(arg(0));
+        if (!error.empty()) { fprintf(stderr, "indy500: %s\n", error.c_str()); bad_script(e); return; }
+      } else if (e.cmd == "menu") {
+        Menu::Key k;
+        if (arg(0) == "toggle") toggle_menu();
+        else if (menu_key(SDL_GetScancodeFromName(arg(0).c_str()), k)) menu_.key(k);
+        else { bad_script(e); return; }
       } else if (e.cmd == "ram") {
         std::ofstream out(arg(0), std::ios::binary);
         out.write(reinterpret_cast<const char*>(m_.ram), std::streamsize(m_.ram_size));
@@ -433,15 +709,27 @@ private:
 
   const Options& opt_;
   amiga::Machine& m_;
+  DiskStore& store_;
+  game::Controls controls_;
+  Settings settings_;
+  fs::path settings_path_;
+  Menu menu_;
+  std::vector<StateHeader> slots_;
+  int last_slot_ = 1, overwrite_ = 0;
   SDL_Window* win_ = nullptr;
   SDL_Renderer* ren_ = nullptr;
   SDL_Texture* tex_ = nullptr;
+  SDL_Texture* menu_tex_ = nullptr;
   SDL_GLContext context_ = nullptr;
   std::unique_ptr<game::SceneCapture> scene_;
   std::unique_ptr<gl::Renderer> gl_;
-  bool smooth_ = true;  // draw the 3D view with OpenGL
+  bool use_gl_ = false;
   SDL_AudioDeviceID audio_ = 0;
   SDL_GameController* pad_ = nullptr;
+  SDL_Scancode pad_keys_[SDL_CONTROLLER_BUTTON_MAX] = {};  // sent for buttons that are down
+  int pad_dir_ = 0;
+  Uint64 pad_repeat_ = 0;
+  bool pad_wait_ = false;
   Uint64 next_frame_ = 0;
   bool quit_ = false, grab_ = false;
   bool held_[SDL_NUM_SCANCODES] = {};
@@ -472,11 +760,12 @@ bool parse_args(int argc, char** argv, Options& opt) {
     };
     if (a == "-h" || a == "--help") { usage(stdout); std::exit(0); }
     else if (a == "--pal") opt.machine.video = amiga::Video::PAL;
-    else if (a == "--cpu-speed") opt.machine.cpu_speed = number();
+    else if (a == "--cpu-speed") opt.cpu_speed = std::min(number(), amiga::MAX_CPU_SPEED);
     else if (a == "--disk-speed") opt.machine.disk_speed = number();
     else if (a == "--scale") opt.scale = std::min(number(), 16);
     else if (a == "--fullscreen") opt.fullscreen = true;
-    else if (a == "--opengl") opt.opengl = true;
+    else if (a == "--opengl") opt.opengl = 1;
+    else if (a == "--no-opengl") opt.opengl = 0;
     else if (a == "--msaa") opt.msaa = std::min(number(), 16);
     else if (a == "--save-dir") opt.save_dir = value();
     else if (a == "--no-save") opt.save = false;
@@ -508,7 +797,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "indy500: %s is not a bootable Amiga disk\n", opt.disk.c_str());
     return 1;
   }
-  Frontend frontend(opt, *machine);
+  Frontend frontend(opt, *machine, store);
   if (!frontend.init()) return 1;
-  return frontend.run(store);
+  return frontend.run();
 }
