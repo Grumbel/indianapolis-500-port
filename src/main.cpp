@@ -300,7 +300,10 @@ public:
     while (!quit_ && !m_.halted() && intro.step(m_)) {
       if (!opt_.headless) {
         SDL_Event e;
-        while (SDL_PollEvent(&e)) quit_ |= e.type == SDL_QUIT;
+        while (SDL_PollEvent(&e)) {
+          quit_ |= e.type == SDL_QUIT;
+          pad_event(e);  // the ones that are there from the start are announced now
+        }
       }
       if (scene_) scene_->update();
       m_.run_frame();
@@ -574,17 +577,9 @@ private:
           if (e.button.button == SDL_BUTTON_RIGHT) m_.mouse_button(1, down);
           break;
         }
-        case SDL_CONTROLLERDEVICEADDED: if (!pad_) pad_ = SDL_GameControllerOpen(e.cdevice.which); break;
-        case SDL_CONTROLLERDEVICEREMOVED:
-          if (pad_ && !SDL_GameControllerGetAttached(pad_)) {
-            SDL_GameControllerClose(pad_);
-            pad_ = nullptr;
-            m_.joystick(false, false, false, false, false);
-            controls_.set(0, 0, 0);
-          }
-          break;
+        case SDL_CONTROLLERDEVICEADDED: case SDL_CONTROLLERDEVICEREMOVED: pad_event(e); break;
         case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP:
-          if (pad_) pad_button(SDL_GameControllerButton(e.cbutton.button), e.type == SDL_CONTROLLERBUTTONDOWN);
+          if (pad_ && e.cbutton.which == pad_id()) pad_button(SDL_GameControllerButton(e.cbutton.button), e.type == SDL_CONTROLLERBUTTONDOWN);
           break;
       }
     }
@@ -594,6 +589,23 @@ private:
   void toggle_menu() {
     if (menu_.open()) menu_.close();
     else open_menu();
+  }
+
+  SDL_JoystickID pad_id() const { return SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad_)); }
+
+  // Gamepads come and go. The first one is used until it is unplugged.
+  void pad_event(const SDL_Event& e) {
+    if (e.type != SDL_CONTROLLERDEVICEADDED && e.type != SDL_CONTROLLERDEVICEREMOVED) return;
+    if (pad_ && e.type == SDL_CONTROLLERDEVICEREMOVED && e.cdevice.which == pad_id()) {
+      for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; ++b)
+        if (pad_keys_[b] != SDL_SCANCODE_UNKNOWN) pad_button(SDL_GameControllerButton(b), false);
+      SDL_GameControllerClose(pad_);
+      pad_ = nullptr;
+      m_.joystick(false, false, false, false, false);
+      controls_.set(0, 0, 0);
+    }
+    for (int i = 0; !pad_ && i < SDL_NumJoysticks(); ++i)
+      if (SDL_IsGameController(i)) pad_ = SDL_GameControllerOpen(i);
   }
 
   void pad_button(SDL_GameControllerButton b, bool down) {
