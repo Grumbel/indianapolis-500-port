@@ -25,3 +25,5 @@ Facts from the `[a]` dump (cracked by Skid Row & Valhalla); `[a2]` behaves the s
   with each other, so `[a]` is damaged there; the title picture is affected.
   Tracks 106 and 148–159 differ between many dumps: 106 is saved settings,
   148–159 probably the saved instant replay (not verified).
+
+More: [graphics.md](graphics.md), [simulation.md](simulation.md), [replay.md](replay.md).

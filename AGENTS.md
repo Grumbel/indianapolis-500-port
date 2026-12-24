@@ -20,6 +20,7 @@ Interceptor port, whose 68000 core and blitter logic are used here.
   are 2D overlay; `timeline.*` interpolates; `car_model.*`; `track.hpp`.
   `src/gl/renderer.*` draws it all with OpenGL.
 - `docs/graphics.md` – the game's 3D graphics: formats, routines, addresses.
+- `docs/simulation.md`, `docs/replay.md` – physics, other drivers, replay.
 - `docs/game.md` – what is known about the disk and the game code.
 
 Rules:
