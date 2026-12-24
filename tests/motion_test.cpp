@@ -92,8 +92,38 @@ void eyes() {
   check(near(gl::eye_view(c, gl::Eye{}, true).up.z, 1, 1e-6f), "level horizon");
 }
 
+// Light from a point behind the car goes over the mirror to the eye as the
+// law of reflection says, where the picture on the glass has it.
+void mirrors() {
+  const game::Camera c{{100, 200, 15}, 0.7f, 0.05f, 0.1f};
+  const gl::View seat = gl::eye_view(c, gl::Eye{}, false);
+  const game::Placement body = gl::own_place(seat);
+  for (int side = 0; side < 2; ++side) {
+    const game::Placement m = gl::mirror_place(body, side, true);
+    const game::Vec3 normal = m.forward * -1, glass = m.origin + m.forward * game::GLASS_X;
+    check(dot(m.right, body.right) > 0.8f && dot(m.up, body.up) > 0.8f, "mirror is upright");
+    check(near(dot(m.right, m.up), 0, 1e-5f) && near(dot(m.right, normal), 0, 1e-5f) && near(dot(m.up, normal), 0, 1e-5f), "axes of the mirror");
+    game::Vec3 seen[2];
+    for (int i = 0; i < 2; ++i) {
+      const game::Vec3 eye = gl::eye_view(c, gl::turned_eye(side ? 0.7f : -0.7f, 0, 0, (float(i) - 0.5f) * 0.064f), false).eye;
+      const gl::View v = gl::reflection(eye, m);
+      const game::Vec3 point = c.at - seat.forward * 300 + seat.right * (side ? 40.0f : -40.0f), p = point - v.eye;
+      const float x = dot(p, v.right) / dot(p, v.forward), y = dot(p, v.up) / dot(p, v.forward);
+      check(x > v.left && x < v.right_edge && y > v.bottom && y < v.top, "what is behind is in the mirror");
+      // From the place in the picture to the place on the glass.
+      const game::Vec3 at = glass + m.right * (((x - v.left) / (v.right_edge - v.left) * 2 - 1) * game::GLASS_HALF_W)
+                                  + m.up * (((y - v.bottom) / (v.top - v.bottom) * 2 - 1) * game::GLASS_HALF_H);
+      const game::Vec3 in = normalize(at - eye), out = normalize(point - at);
+      check(length(in - normal * (2 * dot(in, normal)) - out) < 1e-3f, "law of reflection");
+      seen[i] = at;
+    }
+    check(length(seen[0] - seen[1]) > 0.5f, "each eye sees it elsewhere on the glass");
+  }
+}
+
 int main() {
   eyes();
+  mirrors();
   track();
   timeline();
   if (!failures) printf("PASS\n");

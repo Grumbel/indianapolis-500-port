@@ -23,6 +23,7 @@ struct Settings {
   int vr_distance = 70;   // of the game's screen, centimeters
   int vr_car = 1;         // the player's car in 3D
   int vr_level = 0;       // 1: the horizon does not tilt with the car
+  int vr_mirrors = 1;     // of the 3D car: 0 = a wide picture on the glass, 1 = stereo
 
   // Calls f(key, value, least, most) for each.
   template <class F> void each(F f) {
@@ -38,6 +39,7 @@ struct Settings {
     f("vr_distance", vr_distance, 40, 200);
     f("vr_car", vr_car, 0, 1);
     f("vr_level", vr_level, 0, 1);
+    f("vr_mirrors", vr_mirrors, 0, 1);
   }
 
   void load(const std::filesystem::path& path) {

@@ -176,4 +176,4 @@ The emulated game is left alone, it draws its own picture as before.
   its model pressed flat on the track along the sunlight. Both are not in the original.
 
 The mirrors are the same scene seen backward (`mirror_view`), drawn where the glass is; for a headset
-they are a texture on it.
+they are a texture on it, by default a true reflection for each eye (`reflection`, docs/vr.md).

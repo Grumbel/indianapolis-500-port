@@ -4,6 +4,7 @@
 // Where the scene is seen from, and how it is projected.
 #pragma once
 
+#include "game/car_model.hpp"
 #include "game/scene.hpp"
 
 namespace gl {
@@ -14,6 +15,7 @@ struct View {
   // Tangents of the angles from the line of sight to the edges of the picture.
   float left = -1, right_edge = 1, top = 0.75f, bottom = -0.75f;
   float pixel = 1 / 160.0f;  // tangent of one lores pixel, the unit of line widths
+  float nearest = 1;         // along the line of sight; nothing closer is seen
 };
 
 // $9334c in floating point.
@@ -92,6 +94,60 @@ inline View eye_view(game::Camera c, const Eye& e, bool level) {
   v.right_edge = e.right_edge;
   v.top = e.top;
   v.bottom = e.bottom;
+  return v;
+}
+
+// ---- the player's car around the seat ----
+
+// The seat's owner is the driver.
+inline game::Placement own_place(const View& seat) {
+  game::Placement p;
+  p.forward = seat.forward;
+  p.right = seat.right;
+  p.up = seat.up;
+  p.origin = seat.eye - seat.forward * game::DRIVER.x - seat.up * game::DRIVER.z;
+  return p;
+}
+
+// A mirror on the player's car. `aimed`: turned as a real one has to be, so that
+// from the seat its middle shows what is behind, a little to the outside.
+inline game::Placement mirror_place(const game::Placement& body, int side, bool aimed) {
+  using namespace game;
+  const Vec3 center = mirror_center(side);
+  Placement p = body;
+  p.origin = body.origin + body.forward * center.x + body.right * center.y + body.up * center.z;
+  if (!aimed) return p;
+  constexpr float OUTWARD = 0.07f, DOWN = 0.012f;  // tangents
+  const Vec3 seen = normalize({-1, side ? OUTWARD : -OUTWARD, -DOWN});
+  // Halfway between the driver's eyes and what they see; the glass looks there.
+  const Vec3 normal = normalize(normalize(DRIVER - center) + seen);
+  const Vec3 right = normalize({normal.y, -normal.x, 0});
+  const Vec3 up = cross(right, normal);
+  auto turn = [&body](Vec3 a) { return body.forward * a.x + body.right * a.y + body.up * a.z; };
+  p.forward = turn(normal * -1);
+  p.right = turn(right);
+  p.up = turn(up);
+  return p;
+}
+
+// What an eye sees in a flat mirror: the same as its mirror image sees through
+// the glass as a window. That is why each eye needs a picture of its own.
+inline View reflection(game::Vec3 eye, const game::Placement& mirror) {
+  using namespace game;
+  View v;
+  v.forward = mirror.forward * -1;
+  v.right = mirror.right;
+  v.up = mirror.up;
+  const Vec3 glass = mirror.origin + mirror.forward * GLASS_X;
+  // An eye almost in the glass, or behind it, does not see it anyway.
+  const float distance = std::max(dot(eye - glass, v.forward), 0.1f);
+  v.eye = eye - v.forward * (2 * distance);
+  const float x = dot(glass - v.eye, v.right), y = dot(glass - v.eye, v.up);
+  v.left = (x - GLASS_HALF_W) / distance;
+  v.right_edge = (x + GLASS_HALF_W) / distance;
+  v.top = (y + GLASS_HALF_H) / distance;
+  v.bottom = (y - GLASS_HALF_H) / distance;
+  v.nearest = distance + 0.05f;  // not the mirror itself and what is in front of it
   return v;
 }
 

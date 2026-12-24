@@ -406,7 +406,7 @@ private:
     gl_->prepare(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look());
   }
 
-  gl::Room room() const { return {float(settings_.vr_distance) / 100, settings_.vr_car != 0, settings_.vr_level != 0}; }
+  gl::Room room() const { return {float(settings_.vr_distance) / 100, settings_.vr_car != 0, settings_.vr_level != 0, settings_.vr_mirrors != 0}; }
 
   // Both eyes of a headset that is turned by some degrees, side by side.
   bool write_eyes(const std::string& path, float yaw, float pitch, float roll) {
@@ -486,6 +486,7 @@ private:
       page.items.push_back(choice("Mirrors", settings_.mirrors, {{0, "original"}, {1, "sharp"}}));
       if (vr_) {
         page.items.push_back(choice("Headset: cockpit", settings_.vr_car, {{0, "original, flat"}, {1, "3D"}}));
+        page.items.push_back(choice("Headset: mirrors", settings_.vr_mirrors, {{0, "flat picture, wide"}, {1, "stereo"}}));
         page.items.push_back(choice("Headset: screen distance", settings_.vr_distance,
                                     {{40, "40 cm"}, {50, "50 cm"}, {70, "70 cm"}, {100, "1 m"}, {150, "1.5 m"}, {200, "2 m"}}));
         page.items.push_back(choice("Headset: horizon", settings_.vr_level, {{0, "tilts with the car"}, {1, "level"}}));

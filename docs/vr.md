@@ -15,6 +15,11 @@ having the focus, the keyboard does not. The controllers of the headset are not 
 - **Cockpit**: 3D, or the original's flat picture (Graphics).
 - **Screen distance**, 40 cm to 2 m, 70 cm at first (Graphics): of the lap information and
   messages, and of the flat cockpit.
+- **Mirrors**, with the 3D cockpit (Graphics): "stereo" is flat glass, turned to the driver
+  as in a real car. It shows a narrow part of what is behind, about 16° wide, in its real size and
+  depth, with the own car's rear wheels, and another part when the head moves. "Flat picture" is
+  the same picture for both eyes on the glass, 55° wide in each mirror. With "Mirrors: original"
+  it is the game's own picture instead.
 - **Horizon**: tilts with the car (the banking is 9°), or stays level (Graphics), which some
   stomachs prefer.
 
@@ -27,7 +32,7 @@ having the focus, the keyboard does not. The controllers of the headset are not 
 - The player's car around the driver (`own_car` in `src/game/car_model.cpp`): the model of the other
   cars in the player's colors, with an opened cockpit, whose inside is made up. The instruments are
   the original's picture on a panel, so they work; the mirrors show the scene
-  behind; the front wheels steer. It is fixed to the seat and casts a shadow.
+  behind, for each eye if they are in stereo; the front wheels steer. It is fixed to the seat and casts a shadow.
 - Lap information and messages: a flat picture in front of the seat, in the directions where the
   original has them. With the flat cockpit it is the whole screen, transparent where the 3D view is.
 - Menus and everything without a 3D view: the screen, 2.4 m wide at 2 m.
@@ -40,6 +45,8 @@ having the focus, the keyboard does not. The controllers of the headset are not 
   waits for the headset, gives the eyes relative to the seat (`gl::Eye`), copies
   the finished pictures to the headset's.
 - `gl::Renderer::prepare` uploads what one moment needs, `draw_eye` draws it for one eye.
+- Stereo mirrors: `reflection` in `src/gl/view.hpp` puts the eye's mirror image behind the glass, which
+  is then a window to look through. That is two more small pictures of the scene for each eye.
 - **Pace**: the emulated machine keeps its 60 frames per second by the clock. The headset
   gets as many pictures as fit before the next frame (`vr_pace` in `src/main.cpp`), each
   with the cars and camera interpolated for its moment. A slow headset or computer costs

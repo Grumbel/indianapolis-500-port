@@ -29,6 +29,7 @@ struct Room {
   float distance = 0.7f;  // of the game's screen, meters
   bool car = true;        // the player's car in 3D instead of the original's picture of it
   bool level = false;     // the horizon stays level when the car tilts
+  bool stereo_mirrors = true;  // of the car in 3D: flat glass, for each eye; otherwise a wide picture on it
 };
 
 class Renderer {
@@ -74,7 +75,9 @@ private:
 
   // Looks through the glass: are the mirrors on the screen?
   bool find_mirrors(const amiga::Machine& machine, const game::Scene& scene) const;
-  void draw_mirror(bool right, Look look, int x, int y, int w, int h);
+  void draw_mirror(const View& view, Look look, int x, int y, int w, int h, const View* seat = nullptr);  // with the own car
+  // Both into mirrors_tex_.
+  void draw_mirrors(const std::array<View, 2>& views, Look look, const View* seat = nullptr);
   void resize_mirrors(int w, int h);
   void begin_picture(int w, int h);  // clears multisampled_
   void resolve();                    // copies it to resolved_ and goes on there
@@ -87,7 +90,7 @@ private:
   // which is `width` pixels wide.
   void draw_scene(const View& view, Look look, int width);
   // The player's car around `seat`, over everything. After draw_scene().
-  void draw_own_car(const View& seat, Look look);
+  void draw_own_car(const View& seat, Look look, bool aimed_mirrors);
 
   std::string error_;
   int samples_;
@@ -101,7 +104,7 @@ private:
   Range sky_, ground_, banking_, markings_, solid_, lines_, trees_;       // in world_
   Range moving_solid_, smoke_;               // in moving_
   Range car_range_;                          // in car_
-  Range own_body_, own_wheel_[2];            // in own_
+  Range own_body_, own_wheel_[2], own_mirror_[2];  // in own_
   bool in_car_ = false;                      // since prepare(): the original shows its cockpit
   float steering_ = 0;
   uint8_t own_color_[2] = {};
@@ -112,7 +115,7 @@ private:
   uint32_t sky_color_ = 0;
   std::vector<uint32_t> crowd_palette_;
   bool menu_ = false;
-  bool in_mirrors_ = false, mirrors_ready_ = false;  // since prepare(): they are seen, and are in mirrors_tex_
+  bool in_mirrors_ = false, mirrors_ready_ = false;  // since prepare(): they are seen, and mirrors_tex_ is good for both eyes
   bool in_scene_ = false;  // since prepare(): there is a 3D view
   game::Camera camera_;
   std::vector<uint32_t> pixels_;

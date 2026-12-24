@@ -114,10 +114,15 @@ Vec3 front_wheel(int side) {
   return {w.x, (side ? 1.0f : -1.0f) * (w.inner + w.outer) / 2, w.radius};
 }
 
+Vec3 mirror_center(int side) {
+  return {18.4f, side ? 12.1f : -12.1f, 9.9f + GLASS_HALF_H};
+}
+
 OwnCar own_car() {
   Builder b;
+  OwnCar own;
   // What the original draws at a pixel of the screen, `depth` in front of the eyes.
-  auto textured = [&b](const std::vector<Vec3>& points, const std::vector<std::array<float, 2>>& pixels, Surface surface) {
+  auto textured = [](Builder& b, const std::vector<Vec3>& points, const std::vector<std::array<float, 2>>& pixels, Surface surface) {
     Style style;
     style.surface = surface;
     const size_t first = b.mesh.vertices.size();
@@ -137,7 +142,7 @@ OwnCar own_car() {
   std::vector<Vec3> panel;
   for (auto [x, y] : outline)
     panel.push_back({DRIVER.x + DEPTH, (x - 160) / 160 * DEPTH, DRIVER.z + (float(24) + 62.5f - y) * 0.0075f * DEPTH});
-  textured(panel, outline, Surface::Screen);
+  textured(b, panel, outline, Surface::Screen);
 
   for (float s : {-1.0f, 1.0f}) {
     const Vec3 nose{44.1f, 0, 0.5f}, cowl{22.8f, s * 2.6f, 11.4f}, belly{17.3f, s * 9, 0.6f}, shoulder{18.4f, s * 9.7f, 6.3f};
@@ -188,20 +193,25 @@ OwnCar own_car() {
     b.face({{23, s * 6, 7}, {22, s * 6.5f, 7}, {25, hub.y, 7.2f}, {25.7f, hub.y, 7.2f}}, BLACK);
 
     // Mirrors on short arms, with the shape of the original's glass.
-    const float x = 18.4f, y0 = s * 9.6f, y1 = s * 14.6f, z0 = 9.9f, z1 = z0 + 5 * 18 / 40.0f, edge = 0.35f;
-    auto box = [&](float x0, float grow) { return std::array<Vec3, 4>{Vec3{x0, y0 - s * grow, z0 - grow}, {x0, y1 + s * grow, z0 - grow}, {x0, y1 + s * grow, z1 + grow}, {x0, y0 - s * grow, z1 + grow}}; };
-    const auto back = box(x + 1.6f, 0), front = box(x, edge);
-    b.face({back[0], back[1], back[2], back[3]}, MAIN);
-    for (size_t i = 0; i < 4; ++i) b.face({front[i], front[(i + 1) % 4], back[(i + 1) % 4], back[i]}, MAIN);
-    b.face({front[0], front[1], front[2], front[3]}, BLACK);
+    const int side = s > 0;
+    const Vec3 center = mirror_center(side);
+    const float x = center.x, z0 = center.z - GLASS_HALF_H;
     b.face({{x + 0.5f, s * 9, 9}, {x + 1.5f, s * 9, 9}, {x + 1.5f, s * 11, z0}, {x + 0.5f, s * 11, z0}}, BLACK);
-    const auto glass = box(x - 0.06f, 0);
+    Builder m;
+    auto box = [s](float x0, float grow) {
+      const float w = s * (GLASS_HALF_W + grow), h = GLASS_HALF_H + grow;
+      return std::array<Vec3, 4>{Vec3{x0, -w, -h}, {x0, w, -h}, {x0, w, h}, {x0, -w, h}};
+    };
+    const auto back = box(1.6f, 0), front = box(0, 0.35f), glass = box(GLASS_X, 0);
+    m.face({back[0], back[1], back[2], back[3]}, MAIN);
+    for (size_t i = 0; i < 4; ++i) m.face({front[i], front[(i + 1) % 4], back[(i + 1) % 4], back[i]}, MAIN);
+    m.face({front[0], front[1], front[2], front[3]}, BLACK);
     const float in = s < 0 ? 40 : 280, out = s < 0 ? 0 : 320;
-    textured({glass[0], glass[1], glass[2], glass[3]}, {{in, 165}, {out, 165}, {out, 150}, {in, 150}}, Surface::Glass);
+    textured(m, {glass[0], glass[1], glass[2], glass[3]}, {{in, 165}, {out, 165}, {out, 150}, {in, 150}}, Surface::Glass);
+    own.mirror[side] = std::move(m.mesh);
   }
   b.face({{-36.6f, 0, 15.7f}, {-41, 0, 16}, {-37.6f, 0, 4.9f}, {-33.4f, 0, 6.6f}}, SECOND);
 
-  OwnCar own;
   own.body = std::move(b.mesh);
   for (int side = 0; side < 2; ++side) {
     Builder w;
@@ -209,7 +219,7 @@ OwnCar own_car() {
     for (Vertex& v : w.mesh.vertices) v.at = v.at - front_wheel(side);
     own.wheel[side] = std::move(w.mesh);
   }
-  for (Mesh* m : {&own.body, &own.wheel[0], &own.wheel[1]}) {
+  for (Mesh* m : {&own.body, &own.wheel[0], &own.wheel[1], &own.mirror[0], &own.mirror[1]}) {
     for (Vertex& v : m->vertices) v.kind = 3;
     m->smooth(0.9f);
   }
