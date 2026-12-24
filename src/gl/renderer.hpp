@@ -54,8 +54,9 @@ private:
   void upload_world(const game::SceneCapture& capture);
   void upload_palette(const amiga::Machine& machine, const game::World& world);
   void upload_moving(const game::Snapshot& snapshot);
-  // Draws the scene to the current framebuffer, into the current viewport.
-  void draw_scene(const View& view, Look look);
+  // Draws the scene to the current framebuffer, into the current viewport,
+  // which is `width` pixels wide.
+  void draw_scene(const View& view, Look look, int width);
 
   std::string error_;
   int samples_;
@@ -63,7 +64,7 @@ private:
   Target multisampled_, resolved_;
   unsigned scene_program_ = 0, screen_program_ = 0, empty_vao_ = 0;
   Buffer world_, moving_, car_;
-  Range sky_, ground_, banking_, markings_, solid_, trees_;       // in world_
+  Range sky_, ground_, banking_, markings_, solid_, lines_, trees_;       // in world_
   Range moving_solid_, smoke_;               // in moving_
   Range car_range_;                          // in car_
   std::vector<game::Car> cars_;

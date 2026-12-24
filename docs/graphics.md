@@ -92,6 +92,13 @@ lines, and left and right column per line. Colors 12 and 9 are the team's.
 Columns go through the scaling table; column 0 is the center, line 62 the
 middle of the view. `$9531e` does the same for the mirrors.
 
+The pictures were evidently rendered from a simple 3D model that is not on the
+disk: about 20 flat faces for each half, four cylinders with white discs for the
+wheels, seen in perspective from 65 units away at a height of 15. The corners in
+`src/game/car_model.cpp` were recovered from the 16 largest pictures: guessed
+once, then changed at random as long as fewer pixels differed. In the end 2 %
+of the pixels did, mostly along edges and at the front wing.
+
 ## The world
 
 The track is one true-scale 3D model of the Indianapolis Motor Speedway:
@@ -122,10 +129,11 @@ work on a flat screen, and what the renderer does instead:
 | Original | Here |
 |---|---|
 | No depth buffer; hand-made lists give the drawing order for each section, and leave out what is not visible from the track | everything at once, with a depth buffer |
-| Cars are pictures from 16 or 32 directions | a new 3D model in the team's colors |
+| Cars are pictures from 16 or 32 directions | the 3D model the pictures were made from (see above); only the wheels are rounder |
 | The ground is one infinite color; banking is only visible in the wall's shape, below which is a triangle fan to a point under the ground | a banked surface |
 | The crowd is a pattern fixed to the screen | the same pattern on the stands, 8 units per pixel |
-| Walls far away become a zigzag line between their upper and lower edge | a thin line along the edge |
+| Walls far away become a zigzag line between their upper and lower edge | the wall |
+| Lines (posts, wires, trunks) are one pixel wide at any distance | 2 units thick, fading out when thinner than a pixel |
 | Trees and smoke have every other pixel missing | half transparent |
 | Pit crews are flat figures facing the track | the same |
 | Clouds and horizon are infinitely far | the same |

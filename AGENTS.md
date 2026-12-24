@@ -13,6 +13,7 @@ Interceptor port, whose 68000 core and blitter logic are used here.
   (and `VERSION` increased). `src/slots.hpp` is the file format.
 - `src/main.cpp` – SDL2 front end, options, scripted input, disk copy saving;
   `src/menu.hpp`, `src/settings.hpp` – the port's menu and its settings.
+- `src/intro.hpp` – `--skip-intro`; it recognizes the screens by their looks.
 - `src/game/locate.*` finds the game's code, `controls.*` injects analog input.
 - `src/game/world.*` – loads the track's model from the game's lists;
   `scene.*` reads camera, cars and smoke of each picture and tracks which pixels

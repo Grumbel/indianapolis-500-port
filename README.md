@@ -30,7 +30,9 @@ or, with CMake, SDL2 and zlib installed (`nix develop` provides them):
     cmake -B build && cmake --build build
     ./build/indy500 'Indianapolis 500 ….zip'
 
-`--help` lists the options. `--disk-speed 10` shortens loading. The processor
+`--help` lists the options. `--skip-intro` goes straight to the game's menu (on
+dumps that take any answer to the question at the start); `--disk-speed 10`
+shortens loading. The processor
 runs at 8 times the speed of an Amiga 500 unless changed in the menu or with
 `--cpu-speed 1`: the original drew only 4 or 5 pictures per second.
 
@@ -39,7 +41,7 @@ runs at 8 times the speed of an Amiga 500 unless changed in the menu or with
 The 3D view is drawn with OpenGL 3.3 at the resolution of the window, with
 antialiasing (`--msaa N`), from a model of the whole track that is read from the
 game's data. Motion is smooth, although the game itself makes only 15 steps per
-second; cars are 3D models with shadows, and haze shows how far away things
+second; cars are 3D models recovered from the original's pictures, with shadows, and haze shows how far away things
 are. All of this can be changed under "Graphics" in the menu (F12). Cockpit,
 mirrors, text and menus stay as they are.
 Alt+G switches between this and the original's picture; `--no-opengl` does

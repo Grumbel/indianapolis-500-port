@@ -34,8 +34,8 @@ struct Vertex {
   Vec3 at;
   float w = 1;               // 0: at is a direction, infinitely far away
   Vec3 other;                // line: the other end; disc: offset to the right and up
-  float side = 0;            // line: half the width in lores pixels, signed
-  float u = 0, v = 0;
+  float side = 0;            // line: which side of it, -1 or 1
+  float u = 0, v = 0;        // line: u = half of its thickness, or if w is 0, of its width in lores pixels
   float layer = 0;           // of two surfaces in the same place the higher one is seen
   float range = 0;           // not drawn farther away than this, if not 0
   Style style;
@@ -51,7 +51,7 @@ public:
   void triangle(Vec3 a, Vec3 b, Vec3 c, Style style);
   void polygon(const std::vector<Vec3>& points, Style style, float w = 1);
   void crowd(const std::vector<Vec3>& points, int pattern);
-  void line(Vec3 a, Vec3 b, Style style, float width = 1, float w = 1);
+  void line(Vec3 a, Vec3 b, Style style, float thickness, float w = 1);
   void disc(Vec3 center, float radius, Style style);
 
 private:
@@ -66,6 +66,7 @@ struct World {
   Mesh banking;   // in the turns, lies on the ground and has depth
   Mesh markings;  // painted on both, without depth
   Mesh solid;   // everything that stands, needs a depth buffer
+  Mesh lines;   // posts, wires, edges; can be thinner than a pixel, so after the rest
   Mesh trees;   // see-through
   std::array<std::array<uint8_t, CROWD_W * CROWD_H>, CROWDS> crowd{};  // palette indices
 };

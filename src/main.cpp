@@ -7,6 +7,7 @@
 #include "game/scene.hpp"
 #include "game/timeline.hpp"
 #include "gl/renderer.hpp"
+#include "intro.hpp"
 #include "keymap.hpp"
 #include "menu.hpp"
 #include "script.hpp"
@@ -36,7 +37,7 @@ struct Options {
   amiga::Machine::Config machine;
   std::string disk, script, wav, save_dir;
   int scale = 3, cpu_speed = 0;
-  bool fullscreen = false, headless = false, save = true;
+  bool fullscreen = false, headless = false, save = true, skip_intro = false;
   int opengl = -1;  // -1: if there is a window
   int msaa = 8;
   long frames = -1;
@@ -52,6 +53,7 @@ void usage(FILE* out) {
           "  --cpu-speed N      N times the speed of the Amiga 500's CPU (1-16); changes the\n"
           "                     setting in the menu (default there: 8; headless: 1)\n"
           "  --disk-speed N     N times the speed of the disk drive (1-100, default 1)\n"
+          "  --skip-intro       go straight to the game's menu\n"
           "  --scale N          window size, N x 320x240 (default 3)\n"
           "  --fullscreen       start in full screen (toggle: F11 or Alt+Return)\n"
           "  --no-opengl        show only the original's picture\n"
@@ -268,6 +270,7 @@ private:
 public:
   int run() {
     m_.set_host(this);
+    if (opt_.skip_intro) skip_intro();
     while (!quit_ && !m_.halted()) {
       run_script();
       if (!opt_.headless) poll_events();
@@ -288,9 +291,32 @@ public:
     return m_.halted() ? 1 : 0;
   }
 
+  // As fast as possible, with a picture now and then.
+  void skip_intro() {
+    Intro intro;
+    m_.set_disk_speed(100);
+    m_.set_cpu_speed(1);  // less work for the host
+    skipping_ = true;
+    while (!quit_ && !m_.halted() && intro.step(m_)) {
+      if (!opt_.headless) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) quit_ |= e.type == SDL_QUIT;
+      }
+      if (scene_) scene_->update();
+      m_.run_frame();
+      if (!opt_.headless && m_.frame_count() % 60 == 0) present();
+    }
+    skipping_ = false;
+    m_.set_disk_speed(opt_.machine.disk_speed);
+    apply_settings();
+    store_.update(m_.floppy);
+    next_frame_ = SDL_GetPerformanceCounter();
+  }
+
   int audio_rate() const override { return AUDIO_RATE; }
 
   void frame(const uint32_t*, const int16_t* audio, size_t n) override {
+    if (skipping_) return;
     wav_.add(audio, n);
     if (scene_) {
       if (const game::Scene* s = gl::displayed_scene(m_, *scene_)) timeline_.show(s->snapshot);
@@ -753,6 +779,7 @@ private:
   std::unique_ptr<game::SceneCapture> scene_;
   std::unique_ptr<gl::Renderer> gl_;
   game::Timeline timeline_;
+  bool skipping_ = false;
   bool use_gl_ = false;
   SDL_AudioDeviceID audio_ = 0;
   SDL_GameController* pad_ = nullptr;
@@ -793,6 +820,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
     else if (a == "--cpu-speed") opt.cpu_speed = std::min(number(), amiga::MAX_CPU_SPEED);
     else if (a == "--disk-speed") opt.machine.disk_speed = number();
     else if (a == "--scale") opt.scale = std::min(number(), 16);
+    else if (a == "--skip-intro") opt.skip_intro = true;
     else if (a == "--fullscreen") opt.fullscreen = true;
     else if (a == "--opengl") opt.opengl = 1;
     else if (a == "--no-opengl") opt.opengl = 0;

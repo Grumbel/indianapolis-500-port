@@ -11,111 +11,101 @@ namespace game {
 namespace {
 
 // Model coordinates: x forward, y right, z up from the ground, in world units
-// (2 inches). Color 16 and 17 stand for the team's.
+// (2 inches). Colors 16 and 17 stand for the team's.
 constexpr uint8_t BLACK = 0, GRAY = 8, WHITE = 15, MAIN = 16, SECOND = 17;
-constexpr float FRONT_AXLE = 32, REAR_AXLE = -25;
 
-struct Face { Vec3 p[3]; Vec3 normal; uint8_t color; };
+struct Wheel { float x, inner, outer, radius, hub; };
+constexpr Wheel WHEELS[] = {{25.6f, 13.8f, 19.3f, 6.1f, 0.72f}, {-28.8f, 11.9f, 19.4f, 6.6f, 0.65f}};
 
 class Builder {
 public:
-  std::vector<Face> faces;
+  Mesh mesh;
 
-  // Counterclockwise or not does not matter: normals point away from `inside`.
-  void polygon(const std::vector<Vec3>& p, Vec3 inside, uint8_t color) {
-    for (size_t i = 2; i < p.size(); ++i) {
-      Vec3 n = cross(p[i - 1] - p[0], p[i] - p[0]);
-      if (length(n) < 1e-4f) continue;
-      n = normalize(n);
-      if (dot(n, p[0] - inside) < 0) n = n * -1;
-      faces.push_back({{p[0], p[i - 1], p[i]}, n, color});
-    }
+  void face(std::initializer_list<Vec3> points, uint8_t color, uint8_t shade = 255) {
+    Style s;
+    s.color = color;
+    s.shade = shade;
+    mesh.polygon(points, s);
   }
 
-  // A body along the x axis through sections: rectangles with cut upper corners.
-  struct Section { float x, y, half, bottom, top; };
-  void loft(const std::vector<Section>& s, uint8_t side, uint8_t upper) {
-    auto ring = [](const Section& c) {
-      const float cut = std::min(c.half, c.top - c.bottom) * 0.45f;
-      return std::vector<Vec3>{{c.x, c.y - c.half, c.bottom}, {c.x, c.y - c.half, c.top - cut}, {c.x, c.y - c.half + cut, c.top},
-                               {c.x, c.y + c.half - cut, c.top}, {c.x, c.y + c.half, c.top - cut}, {c.x, c.y + c.half, c.bottom}};
-    };
-    for (size_t i = 0; i + 1 < s.size(); ++i) {
-      const auto a = ring(s[i]), b = ring(s[i + 1]);
-      const Vec3 inside = {(s[i].x + s[i + 1].x) / 2, s[i].y, (s[i].bottom + s[i].top) / 2};
-      for (size_t k = 0; k < 6; ++k) {
-        const size_t n = (k + 1) % 6;
-        polygon({a[k], a[n], b[n], b[k]}, inside, k == 5 ? BLACK : k >= 1 && k <= 3 ? upper : side);
-      }
-    }
-    for (const Section* c : {&s.front(), &s.back()})
-      polygon(ring(*c), {(s.front().x + s.back().x) / 2, c->y, (c->bottom + c->top) / 2}, side);
-  }
-
-  void box(Vec3 a, Vec3 b, uint8_t color) {
-    const Vec3 c = (a + b) * 0.5f;
-    polygon({{a.x, a.y, a.z}, {b.x, a.y, a.z}, {b.x, b.y, a.z}, {a.x, b.y, a.z}}, c, color);
-    polygon({{a.x, a.y, b.z}, {b.x, a.y, b.z}, {b.x, b.y, b.z}, {a.x, b.y, b.z}}, c, color);
-    polygon({{a.x, a.y, a.z}, {b.x, a.y, a.z}, {b.x, a.y, b.z}, {a.x, a.y, b.z}}, c, color);
-    polygon({{a.x, b.y, a.z}, {b.x, b.y, a.z}, {b.x, b.y, b.z}, {a.x, b.y, b.z}}, c, color);
-    polygon({{a.x, a.y, a.z}, {a.x, b.y, a.z}, {a.x, b.y, b.z}, {a.x, a.y, b.z}}, c, color);
-    polygon({{b.x, a.y, a.z}, {b.x, b.y, a.z}, {b.x, b.y, b.z}, {b.x, a.y, b.z}}, c, color);
-  }
-
-  void wheel(float x, float inner, float outer, float radius) {
-    constexpr int N = 14;
-    auto rim = [&](int i, float y, float r) {
+  // The original's are cylinders with 12 or so corners and a white disc. These
+  // have the same size and colors, but are round, with a rim.
+  void wheel(const Wheel& w, float side) {
+    constexpr int N = 28;
+    constexpr uint8_t TREAD = 115;  // of gray: a little lighter than the sides
+    const float in = side * w.inner, out = side * w.outer, hub = w.radius * w.hub, bevel = side * 0.7f;
+    auto ring = [&](int i, float y, float r) {
       const float a = float(i) * 2 * PI / N;
-      return Vec3{x + r * std::cos(a), y, radius + r * std::sin(a)};
+      return Vec3{w.x + r * std::cos(a), y, w.radius + r * std::sin(a)};
     };
-    const Vec3 c = {x, (inner + outer) / 2, radius};
     for (int i = 0; i < N; ++i) {
-      polygon({rim(i, inner, radius), rim(i + 1, inner, radius), rim(i + 1, outer, radius), rim(i, outer, radius)}, c, BLACK);
-      for (float y : {inner, outer}) {
-        polygon({rim(i, y, radius), rim(i + 1, y, radius), rim(i + 1, y, radius * 0.55f), rim(i, y, radius * 0.55f)}, c, BLACK);
-        polygon({{x, y, radius}, rim(i, y, radius * 0.55f), rim(i + 1, y, radius * 0.55f)}, c, GRAY);
-      }
+      auto band = [&](float y0, float r0, float y1, float r1, uint8_t color, uint8_t shade = 255) {
+        face({ring(i, y0, r0), ring(i + 1, y0, r0), ring(i + 1, y1, r1), ring(i, y1, r1)}, color, shade);
+      };
+      const float shoulder = w.radius - 0.5f;
+      band(in + bevel, w.radius, out - bevel, w.radius, GRAY, TREAD);
+      band(in, shoulder, in + bevel, w.radius, BLACK);
+      band(out, shoulder, out - bevel, w.radius, BLACK);
+      band(in, shoulder, in, 0, BLACK);
+      band(out, shoulder, out, hub, BLACK);
+      band(out, hub, out - bevel, hub * 0.86f, WHITE, 190);  // the rim's edge
+      band(out - bevel, hub * 0.86f, out - bevel, hub * 0.22f, WHITE);
+      band(out - bevel, hub * 0.22f, out - bevel * 0.4f, 0, GRAY);
     }
-  }
-
-  void ball(Vec3 c, float r, uint8_t color) {
-    constexpr int N = 8, M = 4;
-    auto p = [&](int i, int k) {
-      const float a = float(i) * 2 * PI / N, b = (float(k) / M - 0.5f) * PI;
-      return c + Vec3{std::cos(a) * std::cos(b), std::sin(a) * std::cos(b), std::sin(b)} * r;
-    };
-    for (int i = 0; i < N; ++i)
-      for (int k = 0; k < M; ++k) polygon({p(i, k), p(i + 1, k), p(i + 1, k + 1), p(i, k + 1)}, c, color);
   }
 };
 
-std::vector<Face> model() {
-  Builder b;
-  // nose, cockpit, engine cover
-  b.loft({{49, 0, 2, 2.5f, 4.5f}, {36, 0, 3.2f, 2, 7}, {22, 0, 4.8f, 1, 9.5f}, {10, 0, 5.5f, 1, 11}, {2, 0, 5.5f, 1, 11}}, MAIN, MAIN);
-  b.loft({{2, 0, 5.5f, 1, 9.5f}, {-8, 0, 5.5f, 1, 9.5f}}, MAIN, BLACK);
-  b.loft({{-8, 0, 5, 1, 16.5f}, {-16, 0, 4.5f, 1, 14.5f}, {-28, 0, 3, 2, 10}, {-36, 0, 2, 3, 7}}, MAIN, MAIN);
-  for (float s : {-1.0f, 1.0f}) {
-    b.loft({{8, s * 10, 4.5f, 1, 7.5f}, {-8, s * 10, 5, 1, 8}, {-19, s * 8, 3.5f, 1, 6}}, SECOND, SECOND);
-    b.box({7.9f, s * 10 - 3.5f, 2.5f}, {8.2f, s * 10 + 3.5f, 6.5f}, BLACK);  // radiator inlet
-    // front wing with end plate, suspension, wheels
-    b.box({44, s * 2, 2.5f}, {52, s * 14, 3.2f}, SECOND);
-    b.box({43, s * 14, 1.5f}, {53, s * 14.5f, 6}, MAIN);
-    b.box({FRONT_AXLE - 0.7f, s * 3, 5.5f}, {FRONT_AXLE + 0.7f, s * 15, 6.3f}, BLACK);
-    b.box({REAR_AXLE - 1, s * 3, 5.5f}, {REAR_AXLE + 1, s * 13, 6.5f}, BLACK);
-    b.wheel(FRONT_AXLE, s * 14.5f, s * 19.5f, 6.4f);
-    b.wheel(REAR_AXLE, s * 12.2f, s * 19.2f, 6.8f);
-    // rear wing
-    b.box({-43, s * 10.5f, 8}, {-32, s * 11, 18}, MAIN);
-  }
-  b.box({-42, -10.5f, 15.5f}, {-34, 10.5f, 16.5f}, SECOND);
-  b.box({-38, -1, 6}, {-34, 1, 15.5f}, BLACK);
-  b.ball({-4.5f, 0, 12.5f}, 2.9f, WHITE);
-  b.box({3, -3.5f, 10.5f}, {3.4f, 3.5f, 12.5f}, GRAY);  // windscreen
-  return b.faces;
-}
-
 }  // namespace
+
+// The game has only pictures of cars, drawn from 16 directions. They show a
+// simple 3D model that is not on the disk; these are its corners, found by
+// fitting them to all of the pictures (docs/graphics.md).
+Mesh car_mesh() {
+  Builder b;
+  for (float s : {-1.0f, 1.0f}) {
+    const Vec3 nose{44.1f, 0, 0.5f}, cockpit_front{22.8f, s * 2.6f, 11.4f}, cockpit_rear{2.8f, s * 2.5f, 14.3f};
+    const Vec3 top_front{1.3f, s * 0.7f, 17.1f}, top_rear{-12.7f, s * 0.2f, 15.9f}, tail{-37.5f, 0, 5};
+    const Vec3 shoulder{18.4f, s * 8, 6.3f}, belly{17.3f, s * 8.5f, 0.6f}, hip{-22.2f, s * 6.4f, 8.4f};
+    const Vec3 pod_front{17.1f, s * 16, 6.3f}, pod_front_low{18, s * 15.6f, 0};
+    const Vec3 pod_rear{-18.9f, s * 14, 8.9f}, pod_rear_low{-19.6f, s * 16, 1};
+    auto other = [](Vec3 v) { return Vec3{v.x, -v.y, v.z}; };
+
+    b.face({nose, cockpit_front, shoulder}, MAIN);
+    b.face({nose, shoulder, belly}, MAIN);
+    b.face({nose, cockpit_front, other(cockpit_front)}, MAIN);
+    b.face({cockpit_front, cockpit_rear, shoulder}, MAIN);
+    b.face({cockpit_rear, top_front, shoulder}, MAIN);
+    b.face({top_front, hip, shoulder}, MAIN);
+    b.face({top_front, top_rear, hip}, MAIN);
+    b.face({top_rear, tail, hip}, MAIN);
+    b.face({top_front, top_rear, other(top_rear), other(top_front)}, MAIN);
+    b.face({top_rear, other(top_rear), tail}, MAIN);
+    b.face({top_front, cockpit_rear, other(cockpit_rear), other(top_front)}, MAIN);
+    b.face({cockpit_front, cockpit_rear, other(cockpit_rear), other(cockpit_front)}, GRAY);
+
+    b.face({pod_front, pod_front_low, pod_rear_low, pod_rear}, SECOND);
+    b.face({pod_front, pod_rear, hip, shoulder}, SECOND);
+    b.face({pod_front, pod_front_low, belly, shoulder}, GRAY);
+    b.face({pod_rear, pod_rear_low, tail}, GRAY);
+    b.face({pod_rear, tail, hip}, GRAY);
+
+    // The driver's helmet: a blunt pyramid.
+    const Vec3 chin{9.5f, s * 1.9f, 13.2f}, brow{8, s * 1.2f, 16.6f}, crown{4.7f, s * 1.2f, 17.4f}, neck{2, s * 1.7f, 14.3f};
+    b.face({chin, brow, crown, neck}, SECOND);
+    b.face({chin, brow, other(brow), other(chin)}, SECOND);
+    b.face({brow, crown, other(crown), other(brow)}, SECOND);
+
+    const Vec3 wing_front{-29.4f, s * 10.9f, 16.4f}, wing_rear{-43.7f, s * 11, 15.4f}, wing_low{-43.7f, s * 11, 11.2f};
+    b.face({wing_front, wing_rear, other(wing_rear), other(wing_front)}, SECOND);
+    b.face({wing_front, wing_rear, wing_low}, SECOND);
+    b.face({{41.2f, s * 1.9f, 1.9f}, {39.6f, s * 1.5f, 4}, {36.9f, s * 14.8f, 2.9f}, {41, s * 15.7f, 1.8f}}, SECOND);
+
+    for (const Wheel& w : WHEELS) b.wheel(w, s);
+  }
+  b.face({{-36.6f, 0, 15.7f}, {-41, 0, 16}, {-37.6f, 0, 4.9f}, {-33.4f, 0, 6.6f}}, SECOND);  // the wing's support
+  for (Vertex& v : b.mesh.vertices) v.kind = 3;
+  return b.mesh;
+}
 
 Placement place(const Car& car) {
   const TrackPoint t = track_point(car.position, car.lateral);
@@ -131,20 +121,6 @@ Placement place(const Car& car) {
   const Vec3 side = {std::sin(h), std::cos(h), 0};
   if (dot(f.right, side) < 0) f.right = f.right * -1;
   return f;
-}
-
-Mesh car_mesh() {
-  Mesh mesh;
-  for (const Face& face : model()) {
-    Style s;
-    s.color = face.color;
-    mesh.triangle(face.p[0], face.p[1], face.p[2], s);
-    for (size_t i = mesh.vertices.size() - 3; i < mesh.vertices.size(); ++i) {
-      mesh.vertices[i].kind = 3;
-      mesh.vertices[i].other = face.normal;
-    }
-  }
-  return mesh;
 }
 
 Placement shadow(const Placement& p) {
@@ -163,7 +139,7 @@ Moving build_moving(const Snapshot& snapshot) {
     switch (e.kind) {
       case Effect::Kind::Polygon: m.solid.polygon(points, e.style); break;
       case Effect::Kind::Line:
-        for (size_t i = 1; i < points.size(); ++i) m.solid.line(points[i - 1], points[i], e.style);
+        for (size_t i = 1; i < points.size(); ++i) m.solid.line(points[i - 1], points[i], e.style, 1.5f);
         break;
       case Effect::Kind::Disc: m.smoke.disc(points[0], e.radius, e.style); break;
     }

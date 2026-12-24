@@ -66,23 +66,23 @@ struct Functions {
 // its precision over the whole track.
 const char* const SCENE_VERTEX = R"(#version 330 core
 layout(location = 0) in vec4 at;
-layout(location = 1) in vec4 other;  // w: half of a line's width
+layout(location = 1) in vec4 other;  // w: side of a line
 layout(location = 2) in vec4 extra;  // u, v, layer, range
 layout(location = 3) in uvec4 style;  // color, alpha, surface, shade
 layout(location = 4) in uvec2 kind;   // kind, pattern
 uniform vec3 eye, right, up, forward;
 uniform vec4 edges;  // tangents: left, right, bottom, top
-uniform float pixel;
+uniform float pixel, device_pixel;
 uniform mat3 car_axes;      // of the car drawn now
 uniform vec3 car_origin;
 uniform uvec2 car_color;
-uniform vec3 light;
 uniform bool car_shadow;
 out vec3 v_view;
 out vec2 v_uv;
 flat out uvec4 v_style;
 flat out uint v_pattern;
 flat out float v_shade;
+noperspective out float v_coverage;
 flat out vec2 v_extra;
 const float NEAR = 1.0;
 
@@ -98,12 +98,12 @@ void main() {
   if (kind.x == 3u) {
     position.xyz = car_origin + car_axes * at.xyz;
     if (color >= 16u) color = color == 16u ? car_color.x : car_color.y;
-    v_shade = 0.68 + 0.32 * max(dot(car_axes * other.xyz, light), 0.0);
     if (car_shadow) v_shade = 0.0;
   }
   vec3 p = view(position.xyz, at.w);
   float layer = extra.z;
   bool visible = true;
+  v_coverage = 1.0;
   if (kind.x == 1u) {
     vec3 q = view(other.xyz, at.w);
     if (p.z < NEAR && q.z < NEAR) visible = false;
@@ -111,7 +111,10 @@ void main() {
     else if (q.z < NEAR) q = mix(q, p, (NEAR - q.z) / (p.z - q.z));
     vec2 a = p.xy / p.z, b = q.xy / q.z, d = b - a;
     d = dot(d, d) > 1e-12 ? normalize(d) : vec2(1.0, 0.0);
-    a += (vec2(-d.y, d.x) * other.w - d * abs(other.w)) * pixel;
+    // Thinner than a pixel of the output: a pixel wide, but transparent.
+    float half_width = at.w == 0.0 ? extra.x * pixel : extra.x / p.z, least = device_pixel * 0.5;
+    v_coverage = min(half_width / least, 1.0);
+    a += vec2(-d.y, d.x) * other.w * max(half_width, least);
     p.xy = a * p.z;
     layer += 50.0;
   } else if (kind.x == 2u) {
@@ -132,6 +135,7 @@ in vec2 v_uv;
 flat in uvec4 v_style;
 flat in uint v_pattern;
 flat in float v_shade;
+noperspective in float v_coverage;
 flat in vec2 v_extra;
 uniform sampler2D palette;      // a row per screen line: the copper can change it
 uniform sampler2DArray crowd;
@@ -145,7 +149,7 @@ out vec4 color;
 void main() {
   int row = clamp(int(rows.y - gl_FragCoord.y * rows.x), 0, 199);
   vec3 c = texelFetch(palette, ivec2(int(v_style.x), row), 0).rgb;
-  float alpha = float(v_style.y) / 255.0;
+  float alpha = float(v_style.y) / 255.0 * v_coverage;
   float far = length(v_view), rise = dot(v_view, zenith) / far;
   uint surface = v_style.z;
   float mist = 1.0 - exp(-far / haze_distance);
@@ -325,6 +329,7 @@ void Renderer::upload_world(const game::SceneCapture& capture) {
   banking_ = add(w.banking);
   markings_ = add(w.markings);
   solid_ = add(w.solid);
+  lines_ = add(w.lines);
   trees_ = add(w.trees);
   f.BindBuffer(GL_ARRAY_BUFFER, world_.vbo);
   f.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(all.size() * sizeof(game::Vertex)), all.data(), GL_STATIC_DRAW);
@@ -370,7 +375,7 @@ void Renderer::upload_moving(const game::Snapshot& snapshot) {
   f.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(all.size() * sizeof(game::Vertex)), all.data(), GL_STREAM_DRAW);
 }
 
-void Renderer::draw_scene(const View& v, Look look) {
+void Renderer::draw_scene(const View& v, Look look, int width) {
   f.UseProgram(scene_program_);
   auto at = [this](const char* name) { return f.GetUniformLocation(scene_program_, name); };
   auto vec = [&at](const char* name, game::Vec3 a) { f.Uniform3f(at(name), a.x, a.y, a.z); };
@@ -380,7 +385,7 @@ void Renderer::draw_scene(const View& v, Look look) {
   vec("forward", v.forward);
   f.Uniform4f(at("edges"), v.left, v.right_edge, v.bottom, v.top);
   f.Uniform1f(at("pixel"), v.pixel);
-  vec("light", game::LIGHT);
+  f.Uniform1f(at("device_pixel"), (v.right_edge - v.left) / float(width));
   f.Uniform3f(at("zenith"), v.right.z, v.up.z, v.forward.z);
   f.Uniform1f(at("eye_height"), v.eye.z);
   // Bluish white like the sky near the horizon.
@@ -426,6 +431,7 @@ void Renderer::draw_scene(const View& v, Look look) {
   // Overlapping leaves and puffs of smoke do not add up, as in the original,
   // where the dither patterns fall on the same pixels.
   f.DepthMask(GL_FALSE);
+  draw(lines_);
   f.Enable(GL_STENCIL_TEST);
   f.StencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
   f.StencilFunc(GL_NOTEQUAL, 1, 0xFF);
@@ -484,7 +490,7 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
     f.Scissor(0, bottom, w, top - bottom);
     f.UseProgram(scene_program_);
     f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), float(amiga::FB_H) / float(h), float(amiga::FB_H));
-    draw_scene(screen_view(snapshot->camera), look);
+    draw_scene(screen_view(snapshot->camera), look, w);
     f.Disable(GL_SCISSOR_TEST);
   }
   f.BindFramebuffer(GL_READ_FRAMEBUFFER, multisampled_.fbo);

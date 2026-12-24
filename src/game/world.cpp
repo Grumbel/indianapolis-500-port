@@ -43,14 +43,15 @@ void Mesh::crowd(const std::vector<Vec3>& p, int pattern) {
     }
 }
 
-void Mesh::line(Vec3 a, Vec3 b, Style style, float width, float w) {
+void Mesh::line(Vec3 a, Vec3 b, Style style, float thickness, float w) {
   Vertex v;
   v.kind = 1;
   v.style = style;
   v.w = w;
+  v.u = thickness / 2;
   // The far end sees the line the other way round: the sides are swapped.
   struct Corner { Vec3 at, other; float side; };
-  const Corner c[4] = {{a, b, width / 2}, {a, b, -width / 2}, {b, a, -width / 2}, {b, a, width / 2}};
+  const Corner c[4] = {{a, b, 1}, {a, b, -1}, {b, a, -1}, {b, a, 1}};
   for (int i : {0, 1, 2, 2, 1, 3}) {
     v.at = c[i].at;
     v.other = c[i].other;
@@ -93,7 +94,8 @@ constexpr float X_TURN = 9900, Y_TURN = 1980;  // centers of the turns
 // edge and above it. The original draws only the next five.
 constexpr uint16_t FENCE_POSTS = 0x315A;
 constexpr int POSTS = 120;
-constexpr float WALL_HEIGHT = 15, POST_RANGE = 9000;
+constexpr float WALL_HEIGHT = 15;
+constexpr float THICKNESS = 2;  // of posts, wires and other lines: 4 inches
 
 constexpr int GROUND = 7, SKY = 11, GRASS = 5;
 
@@ -177,9 +179,9 @@ private:
         // Lines along the track, drawn for a number of segments around the camera.
         const float range = float(word(p + 4)) / float(std::max<int>(word(p + 6), 1)) * 660;
         const uint32_t end = at(word(p + 2));
-        target_->range = range;
+        w_.lines.range = range;
         lines(p + 12, 10000, uint8_t(word(p + 10) & 15), false, end);
-        target_->range = 0;
+        w_.lines.range = 0;
         break;
       }
       case QUADS: quads(at(word(p + 2)), n + 1, color); break;
@@ -203,7 +205,7 @@ private:
       p += 2;
       for (int i = 0; i + 1 < n; ++i, p += 2) {
         if (dir) w_.sky.line(direction(word(p)), direction(word(p + 2)), style, 1, 0);
-        else target_->line(track(word(p)), track(word(p + 2)), style);
+        else (target_ == &w_.solid ? w_.lines : *target_).line(track(word(p)), track(word(p + 2)), style, THICKNESS);
       }
       p += 2;
     }
@@ -243,7 +245,7 @@ private:
       // The corners go around: the short sides are across the line.
       const bool first = length(v[1] - v[0]) < length(v[2] - v[1]);
       const Vec3 a = first ? (v[0] + v[1]) * 0.5f : (v[1] + v[2]) * 0.5f, b = first ? (v[2] + v[3]) * 0.5f : (v[3] + v[0]) * 0.5f;
-      target_->line(a, b, style, 0.6f);
+      target_->line(a, b, style, 0.8f);
     }
   }
 
@@ -311,13 +313,8 @@ private:
     ground.color = GROUND;
     for (size_t i = 0; i < edge.size(); ++i) {
       const Vec3 a = edge[i], b = edge[(i + 1) % edge.size()];
-      w_.solid.range = POST_RANGE;
-      w_.solid.line(a, top[i], post);
-      w_.solid.range = 0;
+      w_.lines.line(a, top[i], post, THICKNESS);
       const bool straight = std::abs(a.x) <= X_TURN && std::abs(b.x) <= X_TURN;
-      Style white;
-      white.color = straight && a.y < 0 ? 8 : 15;
-      w_.solid.line(a, b, white, 0.6f);  // visible from far away
       if (straight || (std::abs(a.y) <= Y_TURN && std::abs(b.y) <= Y_TURN)) continue;
       const Vec3 down = {0, 0, WALL_HEIGHT};
       w_.solid.polygon({a - down, b - down, {b.x, b.y, 0}, {a.x, a.y, 0}}, ground);

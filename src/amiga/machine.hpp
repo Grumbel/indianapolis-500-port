@@ -72,6 +72,7 @@ public:
   bool boot(std::vector<uint8_t> disk);
   // Emulate until the end of the current video frame.
   void run_frame();
+  void set_disk_speed(int speed) { config_.disk_speed = std::clamp(speed, 1, 100); }
 
   void set_host(Host* host) { host_ = host; }
   bool halted() const { return halted_; }

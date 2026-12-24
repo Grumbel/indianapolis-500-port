@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The game has only pictures of cars, so this is a new 3D model of a car of
-// that time, in the colors the game gives to each team.
+// The cars as 3D models, recovered from the game's pictures of them.
 #pragma once
 
 #include "game/scene.hpp"
@@ -10,8 +9,8 @@
 
 namespace game {
 
-// The model: x forward, y right, z up from the ground. Vertices have kind 3
-// and a normal in `other`; colors 16 and 17 stand for Car::color.
+// The model: x forward, y right, z up from the ground. Vertices have kind 3;
+// colors 16 and 17 stand for Car::color.
 Mesh car_mesh();
 
 // Where the model's axes are in the world.
