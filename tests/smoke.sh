@@ -25,8 +25,10 @@ for video in ntsc pal opengl; do
       args+=(--opengl)
       sed -E 's/^([0-9]+) shot (race.)\.ppm$/&\n\1 glshot \2-gl.ppm/' "$script" > script.txt
       script=script.txt
-      shots+=(race1-gl race2-gl)
+      shots+=(race1-gl race2-gl wide cockpit look)
       printf '7600 save race.state\n7899 ram race.ram\n' >> script.txt
+      printf '7900 glshot wide.ppm 1280x720\n7900 set cockpit 1\n7900 glshot cockpit.ppm 1280x720\n' >> script.txt
+      printf '7900 set look 2\n7900 look 1 0\n7908 glshot look.ppm 1280x720\n' >> script.txt
       sort -n -s -o script.txt script.txt
     fi
     timeout 60 "$indy500" "${args[@]}" --script "$script" "$disk"

@@ -69,4 +69,8 @@ if(BUILD_TESTING)
   add_executable(motion_test tests/motion_test.cpp)
   target_link_libraries(motion_test PRIVATE game)
   add_test(NAME motion COMMAND motion_test)
+
+  add_executable(look_test tests/look_test.cpp)
+  target_include_directories(look_test PRIVATE src)
+  add_test(NAME look COMMAND look_test)
 endif()

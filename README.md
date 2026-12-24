@@ -45,6 +45,12 @@ second; cars are 3D models recovered from the original's pictures, with shadows,
 are. All of this can be changed under "Graphics" in the menu (F12). Cockpit,
 text and menus stay as they are. The mirrors show the 3D scene, and the sun gives cars and track
 some shape ("Lighting": original, flat or smooth).
+
+In windows wider than 4:3 the 3D view fills the whole width, whatever the shape of
+the window; the original's cockpit is continued to both sides. Menus and
+title pictures stay 4:3. "Wide windows" turns this off. "Cockpit: 3D" puts a model of
+the car around the driver, as in a headset, with either wide mirrors or real reflections.
+
 Alt+G switches between this and the original's picture; `--no-opengl` does
 without OpenGL.
 
@@ -78,6 +84,7 @@ The game reads the Amiga keyboard, mouse and joystick:
 |---|---|
 | Left stick | analog steering, finer at high speed; joystick in menus |
 | Left / right trigger | throttle / brake, analog (can be swapped in the menu) |
+| Right stick | look around (see below) |
 | A, B | full throttle, brake; select in menus |
 | Brake, pressed again at a standstill | reverse, until the throttle is used |
 | D-pad up / down | driving and in the pits: previous / next screen (F1–F10, and the pit crew in the pit box); joystick in menus |
@@ -87,6 +94,17 @@ The game reads the Amiga keyboard, mouse and joystick:
 | Y | Return: in the pit box, carry out the change (fuel, tires) |
 | Back | Escape: the game's menu |
 | Start | the port's menu |
+
+The right stick can work in three ways ("Right stick: look around" under "Controls"):
+
+- **turn, click: ahead** (at first): turns the head, which stays there when the stick is released. A
+  click on the stick looks ahead again.
+- **point (360 degrees)**: the direction of the stick is the direction to look in: up is ahead, right
+  is right, down is behind. Released, it is ahead again.
+- **off**.
+
+Away from straight ahead the cockpit is always the 3D one, since the original's
+picture shows only one direction. Needs OpenGL; in a headset the head does this.
 
 Before the first drive the game asks a question about a pictured car, to be
 looked up in the original manual. The `[a]` and `[a2]` dumps take any answer.

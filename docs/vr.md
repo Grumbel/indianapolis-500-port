@@ -15,9 +15,9 @@ having the focus, the keyboard does not. The controllers of the headset are not 
 - **Cockpit**: 3D, or the original's flat picture (Graphics).
 - **Screen distance**, 40 cm to 2 m, 70 cm at first (Graphics): of the lap information and
   messages, and of the flat cockpit.
-- **Mirrors**, with the 3D cockpit (Graphics): "stereo" is flat glass, turned to the driver
+- **Mirrors**, with the 3D cockpit (Graphics, also for the window): "real reflection" is flat glass, turned to the driver
   as in a real car. It shows a narrow part of what is behind, about 16° wide, in its real size and
-  depth, with the own car's rear wheels, and another part when the head moves. "Flat picture" is
+  depth, with the own car's rear wheels, and another part when the head moves. "Wide picture" is
   the same picture for both eyes on the glass, 55° wide in each mirror. With "Mirrors: original"
   it is the game's own picture instead.
 - **Horizon**: tilts with the car (the banking is 9°), or stays level (Graphics), which some

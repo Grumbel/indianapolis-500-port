@@ -10,6 +10,7 @@
 #include "gl/vr.hpp"
 #include "intro.hpp"
 #include "keymap.hpp"
+#include "look.hpp"
 #include "menu.hpp"
 #include "script.hpp"
 #include "settings.hpp"
@@ -303,6 +304,7 @@ public:
       }
       if (scene_) scene_->update();
       controls_.update();
+      head_.advance(1 / m_.frames_per_second());
       m_.run_frame();
       store_.update(m_.floppy);
       if (opt_.frames >= 0 && m_.frame_count() >= uint64_t(opt_.frames)) break;
@@ -342,7 +344,10 @@ public:
     if (skipping_) return;
     wav_.add(audio, n);
     if (scene_) {
-      if (const game::Scene* s = gl::displayed_scene(m_, *scene_)) timeline_.show(s->snapshot);
+      if (const game::Scene* s = gl::displayed_scene(m_, *scene_)) {
+        timeline_.show(s->snapshot);
+        if (!s->snapshot->cockpit) head_.center();
+      }
       timeline_.advance(1 / m_.frames_per_second());
     }
     if (opt_.headless) return;
@@ -365,7 +370,7 @@ private:
       SDL_GL_GetDrawableSize(win_, &w, &h);
       gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
       const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
-      gl_->draw(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look(), w, h);
+      gl_->draw(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look(), window(ahead), w, h);
       SDL_GL_SwapWindow(win_);
       return;
     }
@@ -406,6 +411,11 @@ private:
     gl_->prepare(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look());
   }
 
+  gl::Window window(double ahead = 0) const {
+    const Head::Direction d = head_.at(ahead);
+    return {settings_.widescreen != 0, settings_.cockpit != 0, settings_.vr_mirrors != 0, d.yaw, d.pitch};
+  }
+
   gl::Room room() const { return {float(settings_.vr_distance) / 100, settings_.vr_car != 0, settings_.vr_level != 0, settings_.vr_mirrors != 0}; }
 
   // Both eyes of a headset that is turned by some degrees, side by side.
@@ -427,6 +437,7 @@ private:
   // ---- menu ---------------------------------------------------------------
 
   void apply_settings() {
+    head_.set_mode(Head::Mode(settings_.look));
     m_.set_cpu_speed(settings_.cpu_speed);
     controls_.set_sensitivity(float(settings_.steering) / 100);
   }
@@ -484,9 +495,11 @@ private:
       page.items.push_back(choice("Shadows of cars", settings_.shadows, {{0, "off"}, {1, "on"}}));
       page.items.push_back(choice("Lighting", settings_.lighting, {{0, "original"}, {1, "flat"}, {2, "smooth"}}));
       page.items.push_back(choice("Mirrors", settings_.mirrors, {{0, "original"}, {1, "sharp"}}));
+      page.items.push_back(choice("Wide windows", settings_.widescreen, {{0, "4:3 picture"}, {1, "filled"}}));
+      page.items.push_back(choice("Cockpit", settings_.cockpit, {{0, "original"}, {1, "3D"}}));
+      page.items.push_back(choice("3D cockpit: mirrors", settings_.vr_mirrors, {{0, "wide picture"}, {1, "real reflection"}}));
       if (vr_) {
         page.items.push_back(choice("Headset: cockpit", settings_.vr_car, {{0, "original, flat"}, {1, "3D"}}));
-        page.items.push_back(choice("Headset: mirrors", settings_.vr_mirrors, {{0, "flat picture, wide"}, {1, "stereo"}}));
         page.items.push_back(choice("Headset: screen distance", settings_.vr_distance,
                                     {{40, "40 cm"}, {50, "50 cm"}, {70, "70 cm"}, {100, "1 m"}, {150, "1.5 m"}, {200, "2 m"}}));
         page.items.push_back(choice("Headset: horizon", settings_.vr_level, {{0, "tilts with the car"}, {1, "level"}}));
@@ -503,6 +516,7 @@ private:
     page.items.push_back(choice("Triggers", settings_.swap_triggers, {{0, "LT throttle, RT brake"}, {1, "LT brake, RT throttle"}}));
     page.items.push_back(choice("Stick steering", settings_.steering,
                                 {{40, "40%"}, {60, "60%"}, {80, "80%"}, {100, "100%"}, {130, "130%"}, {160, "160%"}, {200, "200%"}}));
+    if (gl_ && !vr_) page.items.push_back(choice("Right stick: look around", settings_.look, {{0, "off"}, {1, "turn, click: ahead"}, {2, "point (360 degrees)"}}));
     page.items.push_back({.text = "Gamepad", .value = [this] {
       const char* name = pad_ ? SDL_GameControllerName(pad_) : nullptr;
       return std::string(name ? name : pad_ ? "connected" : "none").substr(0, 40);
@@ -562,6 +576,7 @@ private:
     if (!error.empty()) return error;
     if (scene_) scene_->reset();
     timeline_.clear();
+    head_.center();
     for (bool& held : held_) held = false;
     return "";
   }
@@ -690,6 +705,7 @@ private:
       pad_ = nullptr;
       m_.joystick(false, false, false, false, false);
       controls_.set(0, 0, 0);
+      head_.stick(0, 0);
     }
     for (int i = 0; !pad_ && i < SDL_NumJoysticks(); ++i)
       if (SDL_IsGameController(i)) pad_ = SDL_GameControllerOpen(i);
@@ -702,6 +718,10 @@ private:
     }
     if (vr_ && b == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
       if (down) vr_->recenter();
+      return;
+    }
+    if (b == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+      if (down && !menu_.open()) head_.click();
       return;
     }
     if (menu_.open()) {
@@ -785,6 +805,7 @@ private:
       pad_dir_ = dir;
       return;
     }
+    head_.stick(float(axis(SDL_CONTROLLER_AXIS_RIGHTX)) / 32000, float(axis(SDL_CONTROLLER_AXIS_RIGHTY)) / 32000);
     // The button that closed the menu is not for the game.
     bool fire = button(SDL_CONTROLLER_BUTTON_A), second = button(SDL_CONTROLLER_BUTTON_B);
     if (pad_wait_) {
@@ -859,10 +880,14 @@ private:
         if (!write_ppm(arg(0), m_.framebuffer(), amiga::FB_W, amiga::FB_H, 2)) fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
       } else if (e.cmd == "glshot") {
         if (!gl_) { bad_script(e); return; }
-        const int w = 320 * opt_.scale, h = 240 * opt_.scale;
+        int w = 320 * opt_.scale, h = 240 * opt_.scale;
+        bool smooth = false;
+        for (size_t i = 1; i < e.args.size(); ++i)
+          if (arg(i) == "smooth") smooth = true;
+          else if (std::sscanf(arg(i).c_str(), "%dx%d", &w, &h) != 2 || std::min(w, h) < 4 || std::max(w, h) > 8192) { bad_script(e); return; }
         gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
-        const game::Snapshot now = timeline_.at(arg(1) == "smooth");
-        if (!write_ppm(arg(0), gl_->picture(m_, *scene_, timeline_.empty() ? nullptr : &now, look(), w, h), w, h, 1))
+        const game::Snapshot now = timeline_.at(smooth);
+        if (!write_ppm(arg(0), gl_->picture(m_, *scene_, timeline_.empty() ? nullptr : &now, look(), window(), w, h), w, h, 1))
           fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
       } else if (e.cmd == "vrshot") {
         if (!gl_) { bad_script(e); return; }
@@ -871,6 +896,8 @@ private:
       } else if (e.cmd == "pad") {
         auto value = [&arg](size_t i) { return float(std::atof(arg(i).c_str())); };
         controls_.set(value(0), value(1), value(2));
+      } else if (e.cmd == "look") {
+        head_.stick(float(std::atof(arg(0).c_str())), float(std::atof(arg(1).c_str())));
       } else if (e.cmd == "button") {
         const SDL_GameControllerButton b = SDL_GameControllerGetButtonFromString(arg(0).c_str());
         if (b == SDL_CONTROLLER_BUTTON_INVALID) { bad_script(e); return; }
@@ -921,6 +948,7 @@ private:
   amiga::Machine& m_;
   DiskStore& store_;
   game::Controls controls_;
+  Head head_;
   Settings settings_;
   fs::path settings_path_;
   Menu menu_;

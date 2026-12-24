@@ -46,14 +46,15 @@ inline View screen_view(const game::Camera& c) {
 // belong to one picture of what is behind, 80 pixels wide. The original places cars
 // with a focal length of 18 pixels, but they are as large as with 25 to 36.
 constexpr int GLASS_W = 40, GLASS_TOP = 150, GLASS_H = 15;
-inline View mirror_view(const game::Camera& c, bool right) {
+// `wider`: so many pixels are added on the outside.
+inline View mirror_view(const game::Camera& c, bool right, int wider = 0) {
   constexpr float PIXEL = 1.0f / 28, LINE = 1.2f / 28;
   View v;
   v.eye = c.at;
   set_direction(v, c);
   v.forward = v.forward * -1;  // but the right side stays on the right
-  v.left = right ? 0 : -GLASS_W * PIXEL;
-  v.right_edge = right ? GLASS_W * PIXEL : 0;
+  v.left = right ? 0 : -float(GLASS_W + wider) * PIXEL;
+  v.right_edge = right ? float(GLASS_W + wider) * PIXEL : 0;
   v.top = 6 * LINE;
   v.bottom = v.top - GLASS_H * LINE;
   v.pixel = PIXEL / 2;

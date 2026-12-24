@@ -177,3 +177,17 @@ The emulated game is left alone, it draws its own picture as before.
 
 The mirrors are the same scene seen backward (`mirror_view`), drawn where the glass is; for a headset
 they are a texture on it, by default a true reflection for each eye (`reflection`, docs/vr.md).
+
+### Wide windows and the 3D cockpit
+
+The original's screen is a 4:3 picture in the middle (`Renderer::render`). In a wider window the
+view keeps its height and gets more degrees on both sides: 90° at 4:3, 106° at 16:9, 121° at
+21:9, 143° at most; beyond that there are bars again. The bar with the lap information goes on in its color.
+
+The original's cockpit ends in the middle of the wheels and mirrors. `upload_sides` draws the rest from
+the pixels at the edge: the tire's tread, 14 more pixels of mirror and its end, the side of the body.
+The 3D view in the mirrors gets as much wider. This also works behind the game's menu.
+
+With the 3D cockpit (`own_car`, also used by headsets) only the upper 116 lines of the original's
+screen are left, for lap information and messages. `src/look.hpp` turns the view; when it is not
+straight ahead, the cockpit is 3D whatever the setting is.

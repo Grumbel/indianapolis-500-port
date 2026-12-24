@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 
 namespace gl {
 
@@ -185,7 +186,7 @@ void main() {
     color = vec4(p.rgb, 1.0);
     return;
   }
-  int row = clamp(int(rows.y - gl_FragCoord.y * rows.x), 0, 199);
+  int row = clamp(int(rows.y - gl_FragCoord.y * rows.x), 24, 147);  // the 3D view's, also around it
   vec3 c = texelFetch(palette, ivec2(int(v_style.x), row), 0).rgb;
   float alpha = float(v_style.y) / 255.0 * v_coverage;
   float far = length(v_view), rise = dot(v_view, zenith) / far;
@@ -323,6 +324,7 @@ Renderer::Renderer(int samples) : samples_(samples) {
   screen_tex_ = texture();
   palette_tex_ = texture();
   menu_tex_ = texture();
+  for (unsigned& t : side_tex_) t = texture();
   crowd_tex_ = texture(GL_TEXTURE_2D_ARRAY);
   f.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
   f.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -385,6 +387,7 @@ Renderer::~Renderer() {
   const unsigned textures[] = {screen_tex_, palette_tex_, crowd_tex_, menu_tex_};
   const unsigned vaos[] = {empty_vao_, world_.vao, moving_.vao, car_.vao, own_.vao}, vbos[] = {world_.vbo, moving_.vbo, car_.vbo, own_.vbo};
   f.DeleteTextures(4, textures);
+  f.DeleteTextures(2, side_tex_);
   f.DeleteVertexArrays(5, vaos);
   f.DeleteBuffers(4, vbos);
 }
@@ -632,9 +635,14 @@ const game::Scene* displayed_scene(const amiga::Machine& machine, const game::Sc
   return first.planes == 4 ? capture.scene(first.plane0 - uint32_t(game::VIEW_TOP * game::ROW_BYTES)) : nullptr;
 }
 
+// Above the picture of the cockpit there are the lap information and messages.
+constexpr int HUD_LINES = 116;
+// So much wider are the mirrors next to its picture.
+constexpr int GLASS_BEYOND = 14;
+
 // ---- picture --------------------------------------------------------------
 
-bool Renderer::find_mirrors(const amiga::Machine& machine, const game::Scene& scene) const {
+bool Renderer::find_mirrors(const amiga::Machine& machine, const game::Scene& scene, int width) const {
   // Above the cars' heads the original has plain sky in both; messages or
   // another cockpit do not.
   for (int y = GLASS_TOP; y < GLASS_TOP + GLASS_H; ++y) {
@@ -643,7 +651,7 @@ bool Renderer::find_mirrors(const amiga::Machine& machine, const game::Scene& sc
     if (y >= GLASS_TOP + 4) continue;
     const uint32_t sky = rgb(line.palette[11]);
     const uint32_t* row = &machine.framebuffer()[size_t(y) * amiga::FB_W];
-    for (int x = 0; x < 2 * GLASS_W; ++x)
+    for (int x = 0; x < 2 * width; ++x)
       if ((row[x] & 0xFFFFFF) != sky || (row[amiga::FB_W - 1 - x] & 0xFFFFFF) != sky) return false;
   }
   return true;
@@ -653,7 +661,8 @@ void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& 
   using namespace game;
   const Scene* scene = snapshot && capture.world() ? displayed_scene(machine, capture) : nullptr;
   const auto& lines = machine.lines();
-  in_car_ = scene && snapshot->cockpit && find_mirrors(machine, *scene);
+  in_car_ = scene && snapshot->cockpit && find_mirrors(machine, *scene, GLASS_W);
+  cockpit_beside_ = in_car_ || (scene && snapshot->cockpit && find_mirrors(machine, *scene, GLASS_BEYOND));
   in_mirrors_ = in_car_ && look.mirrors;
   pixels_ = machine.framebuffer();
   for (int y = 0; y < amiga::FB_H; ++y) {
@@ -682,6 +691,53 @@ void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& 
   upload_moving(*snapshot);
 }
 
+// The original's cockpit ends at the edge of its screen, in the middle of the
+// wheels and mirrors. This continues them with the colors and patterns found
+// there: the tire's tread, the mirror's outer end, the side of the body.
+constexpr int SIDE_W = 80;
+
+void Renderer::upload_sides() {
+  constexpr int TIRE_TOP = 126, FRAME_TOP = GLASS_TOP - 2, FRAME_BOTTOM = GLASS_TOP + GLASS_H + 2;
+  constexpr int BODY = 171;  // where the line on the body leaves the screen
+  // As round as the other end, which is hidden behind the game's menu.
+  constexpr int TIRE[] = {126, 126, 126, 126, 127, 127, 127, 127, 128, 128, 128, 128, 129,
+                          129, 130, 130, 130, 131, 133, 133, 133, 135, 135, 136, 139, 143};
+  std::vector<uint32_t> out(size_t(SIDE_W * amiga::FB_H));
+  for (int side = 0; side < 2; ++side) {
+    // x: pixels from the edge, to the inside.
+    auto from = [&](int x, int y) {
+      const int lores = side ? 319 - x : x;
+      return pixels_[size_t(y * amiga::FB_W + lores * amiga::FB_W / 320)];
+    };
+    // Back and forth over the first `n` pixels at the edge.
+    auto fold = [](int x, int n) { x %= 2 * n; return x < n ? x : 2 * n - 1 - x; };
+    // The windscreen's edge is a bright line across the tire.
+    auto tread = [&](int x, int y) {
+      while (y > TIRE_TOP && (from(x, y) & 0xFF) >= 0xC0) --y;
+      return from(x, y);
+    };
+    const uint32_t black = from(0, BODY + 4), blue = from(0, FRAME_TOP);
+    for (int d = 0; d < SIDE_W; ++d) {
+      // Bent like the edge of a round body, below the screen in the end.
+      const int body = BODY + (d + 1) / 5 + d * d / 200;
+      const int tire = d < int(std::size(TIRE)) ? TIRE[d] : amiga::FB_H;
+      for (int y = TIRE_TOP; y < amiga::FB_H; ++y) {
+        uint32_t c = 0;
+        if (y >= tire) c = y < FRAME_TOP ? tread(fold(d, 10), y) : black;
+        if (d <= GLASS_BEYOND + 1 && y >= FRAME_TOP && y < FRAME_BOTTOM) {
+          const bool glass = y >= GLASS_TOP && y < GLASS_TOP + GLASS_H;
+          c = d > GLASS_BEYOND ? blue : glass && d == GLASS_BEYOND ? black : from(glass ? d : 0, y);
+        }
+        if (y >= body) c = y < body + 5 ? from(0, BODY + y - body) : from(28 + fold(d, 14), y);  // next to the levers
+        out[size_t(y * SIDE_W + (side ? d : SIDE_W - 1 - d))] = c;
+      }
+    }
+    f.ActiveTexture(GL_TEXTURE0);
+    f.BindTexture(GL_TEXTURE_2D, side_tex_[side]);
+    f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SIDE_W, amiga::FB_H, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, out.data());
+  }
+}
+
 // Into the given part of the current framebuffer.
 void Renderer::draw_mirror(const View& view, Look look, int x, int y, int w, int h, const View* seat) {
   f.UseProgram(scene_program_);
@@ -689,6 +745,7 @@ void Renderer::draw_mirror(const View& view, Look look, int x, int y, int w, int
   f.Viewport(x, y, w, h);
   f.Enable(GL_SCISSOR_TEST);
   f.Scissor(x, y, w, h);
+  f.Clear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
   draw_scene(view, look, w);
   if (seat) draw_own_car(*seat, look, true);
   f.Disable(GL_SCISSOR_TEST);
@@ -716,32 +773,77 @@ void Renderer::resolve() {
 }
 
 void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
-                      int w, int h) {
+                      const Window& window, int w, int h) {
   using namespace game;
   prepare(machine, capture, snapshot, look);
+  // The original's picture is 4:3, in the middle. OpenGL counts from the bottom.
+  const int bw = std::max(std::min(w, h * 4 / 3), 1), bh = std::max(std::min(h, w * 3 / 4), 1), bx = (w - bw) / 2, by = (h - bh) / 2;
+  // Up to 143 degrees wide.
+  const int sw = in_scene_ && window.wide ? std::min(w, 4 * bh) : bw, sx = (w - sw) / 2;
+  const bool turned = window.yaw != 0 || window.pitch != 0, in_car = in_car_ && (window.car || turned);
+  // Lines of the original's screen, rounded outwards.
+  auto above = [&](int line) { return by + (bh * (amiga::FB_H - line) + amiga::FB_H - 1) / amiga::FB_H; };
+  auto below = [&](int line) { return by + bh * (amiga::FB_H - line) / amiga::FB_H; };
+
+  const View seat = eye_view(camera_, Eye{}, false);
+  View view = seat;
+  if (in_car) view = eye_view(camera_, turned_eye(window.yaw, window.pitch, 0, 0), false);
+  const View screen = screen_view(camera_);
+  view.left = -float(sw) / float(bw);
+  view.right_edge = -view.left;
+  view.top = screen.top;
+  view.bottom = screen.bottom;
+  const bool sides = cockpit_beside_ && !in_car && sx < bx;  // next to the picture of the cockpit
+  own_shadow_.clear();
+  if (in_car) own_shadow_.push_back(own_place(seat));
+  if (in_car) prepare_mirrors(view, seat, look, window.real_mirrors);
+
   begin_picture(w, h);
   if (in_scene_) {
-    // OpenGL counts from the bottom; round outwards, the screen covers the rest.
-    const int bottom = h * (amiga::FB_H - VIEW_TOP - VIEW_H) / amiga::FB_H;
-    const int top = (h * (amiga::FB_H - VIEW_TOP) + amiga::FB_H - 1) / amiga::FB_H;
+    f.Viewport(sx, by, sw, bh);
     f.Enable(GL_SCISSOR_TEST);
-    f.Scissor(0, bottom, w, top - bottom);
+    f.Scissor(sx, by, sw, bh);
     f.UseProgram(scene_program_);
-    f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), float(amiga::FB_H) / float(h), float(amiga::FB_H));
-    draw_scene(screen_view(camera_), look, w);
+    const float lines = float(amiga::FB_H) / float(bh);
+    f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), lines, float(amiga::FB_H) + float(by) * lines);
+    draw_scene(view, look, sw);
+    if (in_car) draw_own_car(seat, look, window.real_mirrors);
     f.Disable(GL_SCISSOR_TEST);
   }
-  if (in_mirrors_) {
-    const int gw = (w * GLASS_W + 319) / 320, low = h * (amiga::FB_H - GLASS_TOP - GLASS_H) / amiga::FB_H;
-    const int high = (h * (amiga::FB_H - GLASS_TOP) + amiga::FB_H - 1) / amiga::FB_H;
-    draw_mirror(mirror_view(camera_, false), look, 0, low, gw, high - low);
-    draw_mirror(mirror_view(camera_, true), look, w - gw, low, gw, high - low);
-    f.Viewport(0, 0, w, h);
+  if (in_mirrors_ && !in_car) {
+    const int gw = (bw * GLASS_W + 319) / 320, low = below(GLASS_TOP + GLASS_H), high = above(GLASS_TOP);
+    const int wider = sides ? GLASS_BEYOND : 0, more = bw * wider / 320;
+    draw_mirror(mirror_view(camera_, false, wider), look, bx - more, low, gw + more, high - low);
+    draw_mirror(mirror_view(camera_, true, wider), look, bx + bw - gw, low, gw + more, high - low);
   }
   resolve();
+  f.Enable(GL_SCISSOR_TEST);
+  if (sx < bx) {
+    // The bar with the lap information goes on to both sides.
+    const uint32_t c = pixels_[0];
+    f.ClearColor(float(c >> 16 & 0xFF) / 255, float(c >> 8 & 0xFF) / 255, float(c & 0xFF) / 255, 1);
+    f.Scissor(sx, below(VIEW_TOP), sw, by + bh - below(VIEW_TOP));
+    f.Clear(GL_COLOR_BUFFER_BIT);
+  }
+  if (sides) {
+    upload_sides();
+    const int width = bw * SIDE_W / 320;
+    f.UseProgram(screen_program_);
+    f.Scissor(sx, by, sw, bh);
+    for (int i = 0; i < 2; ++i) {
+      f.Viewport(i ? bx + bw : bx - width, by, width, bh);
+      f.BindTexture(GL_TEXTURE_2D, side_tex_[i]);
+      f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+  }
+  f.Viewport(bx, by, bw, bh);
+  // With the car in 3D only what is above the picture of the cockpit.
+  const int bottom = in_car ? below(HUD_LINES) : by;
+  f.Scissor(bx, bottom, bw, by + bh - bottom);
   f.UseProgram(screen_program_);
   f.BindTexture(GL_TEXTURE_2D, screen_tex_);
   f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  f.Disable(GL_SCISSOR_TEST);
   if (menu_) {
     f.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     f.BindTexture(GL_TEXTURE_2D, menu_tex_);
@@ -769,19 +871,24 @@ void Renderer::draw_mirrors(const std::array<View, 2>& views, Look look, const V
   f.GenerateMipmap(GL_TEXTURE_2D);
 }
 
+void Renderer::prepare_mirrors(const View& view, const View& seat, Look look, bool real) {
+  if (!in_mirrors_) return;
+  if (real) {
+    const game::Placement body = own_place(seat);
+    draw_mirrors({reflection(view.eye, mirror_place(body, 0, true)), reflection(view.eye, mirror_place(body, 1, true))}, look, &seat);
+    mirrors_ready_ = false;
+  } else if (!mirrors_ready_) {
+    draw_mirrors({mirror_view(camera_, false), mirror_view(camera_, true)}, look);
+    mirrors_ready_ = true;
+  }
+}
+
 unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, int h) {
   const bool in_car = in_car_ && room.car, stereo = in_mirrors_ && in_car && room.stereo_mirrors;
   const View seat = eye_view(camera_, Eye{}, room.level), view = eye_view(camera_, eye, room.level);
   own_shadow_.clear();
-  if (stereo) {
-    const game::Placement body = own_place(seat);
-    own_shadow_.push_back(body);
-    draw_mirrors({reflection(view.eye, mirror_place(body, 0, true)), reflection(view.eye, mirror_place(body, 1, true))}, look, &seat);
-    mirrors_ready_ = false;
-  } else if (in_mirrors_ && !mirrors_ready_) {
-    draw_mirrors({mirror_view(camera_, false), mirror_view(camera_, true)}, look);
-    mirrors_ready_ = true;
-  }
+  if (stereo) own_shadow_.push_back(own_place(seat));
+  prepare_mirrors(view, seat, look, stereo);
   begin_picture(w, h);
   if (in_scene_) {
     if (in_car && own_shadow_.empty()) own_shadow_.push_back(own_place(seat));
@@ -798,10 +905,8 @@ unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, 
   if (in_scene_) {
     const float d = room.distance;
     if (in_car) {
-      // Only what is above the picture of the cockpit: lap information, messages.
-      constexpr int LINES = 116;
-      const float bottom = screen.top - LINES * (screen.top - screen.bottom) / 200;
-      draw_panel(eye, screen_tex_, d, screen.left * d, screen.right_edge * d, screen.top * d, bottom * d, {0, 0, 1, LINES / 200.0f});
+      const float bottom = screen.top - HUD_LINES * (screen.top - screen.bottom) / 200;
+      draw_panel(eye, screen_tex_, d, screen.left * d, screen.right_edge * d, screen.top * d, bottom * d, {0, 0, 1, HUD_LINES / 200.0f});
     } else if (in_mirrors_) {
       const float line = (screen.top - screen.bottom) / 200, top = screen.top - GLASS_TOP * line, bottom = top - GLASS_H * line;
       const float width = GLASS_W / 160.0f;
@@ -859,21 +964,17 @@ void Renderer::set_menu(const uint32_t* pixels, int w, int h) {
 }
 
 void Renderer::draw(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
-                    int w, int h) {
+                    const Window& window, int w, int h) {
   if (w < 4 || h < 3) return;
-  const int pw = std::min(w, h * 4 / 3), ph = std::min(h, w * 3 / 4);
-  render(machine, capture, snapshot, look, pw, ph);
+  render(machine, capture, snapshot, look, window, w, h);
   f.BindFramebuffer(GL_READ_FRAMEBUFFER, resolved_.fbo);
   f.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-  f.ClearColor(0, 0, 0, 1);
-  f.Clear(GL_COLOR_BUFFER_BIT);
-  const int x = (w - pw) / 2, y = (h - ph) / 2;
-  f.BlitFramebuffer(0, 0, pw, ph, x, y, x + pw, y + ph, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  f.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 }
 
 std::vector<uint32_t> Renderer::picture(const amiga::Machine& machine, const game::SceneCapture& capture,
-                                        const game::Snapshot* snapshot, Look look, int w, int h) {
-  render(machine, capture, snapshot, look, w, h);
+                                        const game::Snapshot* snapshot, Look look, const Window& window, int w, int h) {
+  render(machine, capture, snapshot, look, window, w, h);
   return read();
 }
 

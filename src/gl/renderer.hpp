@@ -32,6 +32,14 @@ struct Room {
   bool stereo_mirrors = true;  // of the car in 3D: flat glass, for each eye; otherwise a wide picture on it
 };
 
+// How the game is shown in a window.
+struct Window {
+  bool wide = true;           // the 3D view fills windows that are wider than 4:3
+  bool car = false;           // the player's car in 3D instead of the original's picture of it
+  bool real_mirrors = false;  // of the car in 3D: as Room::stereo_mirrors
+  float yaw = 0, pitch = 0;   // where the driver looks, radians to the right and up; needs the car in 3D
+};
+
 class Renderer {
 public:
   // Needs a current OpenGL 3.3 core context, also for all other calls.
@@ -43,12 +51,13 @@ public:
   bool ok() const { return error_.empty(); }
   const std::string& error() const { return error_; }
 
-  // Draws to the window of the given size, as a 4:3 picture. Without a
-  // snapshot the 3D view is the original's, too.
-  void draw(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look, int w, int h);
+  // Draws to the window of the given size. Without a snapshot the 3D view is
+  // the original's, too, and the picture 4:3.
+  void draw(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
+            const Window& window, int w, int h);
   // The same as XRGB pixels.
   std::vector<uint32_t> picture(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot,
-                                Look look, int w, int h);
+                                Look look, const Window& window, int w, int h);
 
   // For a headset: prepare() once per picture, then draw_eye() for each eye.
   // It returns the framebuffer with the w x h picture, valid until the next.
@@ -71,10 +80,14 @@ private:
   Buffer buffer();
   void resize(int w, int h);
   // Renders to resolved_ at w_ x h_.
-  void render(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look, int w, int h);
+  void render(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
+              const Window& window, int w, int h);
+  // The glass of the car in 3D, before begin_picture(). `real`: flat mirrors, for this eye.
+  void prepare_mirrors(const View& view, const View& seat, Look look, bool real);
 
   // Looks through the glass: are the mirrors on the screen?
-  bool find_mirrors(const amiga::Machine& machine, const game::Scene& scene) const;
+  // `width`: how much of the glass has to be free, lores pixels from the edge.
+  bool find_mirrors(const amiga::Machine& machine, const game::Scene& scene, int width) const;
   void draw_mirror(const View& view, Look look, int x, int y, int w, int h, const View* seat = nullptr);  // with the own car
   // Both into mirrors_tex_.
   void draw_mirrors(const std::array<View, 2>& views, Look look, const View* seat = nullptr);
@@ -83,6 +96,8 @@ private:
   void resolve();                    // copies it to resolved_ and goes on there
   void draw_panel(const Eye& eye, unsigned tex, float distance, float left, float right, float top, float bottom,
                   std::array<float, 4> part = {0, 0, 1, 1});  // of the texture: left, top, right, bottom
+  // The original's cockpit, continued to both sides of its screen.
+  void upload_sides();
   void upload_world(const game::SceneCapture& capture);
   void upload_palette(const amiga::Machine& machine, const game::World& world);
   void upload_moving(const game::Snapshot& snapshot);
@@ -106,11 +121,13 @@ private:
   Range car_range_;                          // in car_
   Range own_body_, own_wheel_[2], own_mirror_[2];  // in own_
   bool in_car_ = false;                      // since prepare(): the original shows its cockpit
+  bool cockpit_beside_ = false;              // since prepare(): it reaches the edges, maybe with a menu in front
   float steering_ = 0;
   uint8_t own_color_[2] = {};
   std::vector<game::Placement> own_shadow_;  // empty or one
   std::vector<game::Car> cars_;
   uint64_t world_serial_ = 0;
+  unsigned side_tex_[2] = {};  // left, right
   unsigned screen_tex_ = 0, palette_tex_ = 0, crowd_tex_ = 0, menu_tex_ = 0;
   uint32_t sky_color_ = 0;
   std::vector<uint32_t> crowd_palette_;

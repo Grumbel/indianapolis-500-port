@@ -17,13 +17,16 @@ struct Settings {
   int shadows = 1;
   int lighting = 2;     // 0 = none, as the original, 1 = flat, 2 = smooth
   int mirrors = 1;      // draw them with OpenGL, too
+  int widescreen = 1;   // the 3D view fills wide windows
+  int cockpit = 0;      // in the window: 0 = the original's picture, 1 = 3D
   int cpu_speed = 8;
   int swap_triggers = 0;  // 0: left = throttle, right = brake
   int steering = 100;     // percent
+  int look = 1;           // right stick: 0 = unused, 1 = turns the head, 2 = points where to look
   int vr_distance = 70;   // of the game's screen, centimeters
   int vr_car = 1;         // the player's car in 3D
   int vr_level = 0;       // 1: the horizon does not tilt with the car
-  int vr_mirrors = 1;     // of the 3D car: 0 = a wide picture on the glass, 1 = stereo
+  int vr_mirrors = 1;     // of the 3D car, also in the window: 0 = a wide picture on the glass, 1 = stereo
 
   // Calls f(key, value, least, most) for each.
   template <class F> void each(F f) {
@@ -33,9 +36,12 @@ struct Settings {
     f("shadows", shadows, 0, 1);
     f("lighting", lighting, 0, 2);
     f("mirrors", mirrors, 0, 1);
+    f("widescreen", widescreen, 0, 1);
+    f("cockpit", cockpit, 0, 1);
     f("cpu_speed", cpu_speed, 1, 16);
     f("swap_triggers", swap_triggers, 0, 1);
     f("steering", steering, 40, 200);
+    f("look", look, 0, 2);
     f("vr_distance", vr_distance, 40, 200);
     f("vr_car", vr_car, 0, 1);
     f("vr_level", vr_level, 0, 1);
