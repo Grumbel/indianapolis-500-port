@@ -10,10 +10,16 @@ Interceptor port, whose 68000 core and blitter logic are used here.
   registers, keyboard, disk DMA, boot stub; `display.cpp`, `blitter.cpp`,
   `paula.cpp`, `cia.*`, `floppy.*` – the chips.
 - `src/main.cpp` – SDL2 front end, options, scripted input, disk copy saving.
+- `src/game/scene.*` – reads the 3D scene out of the running game and tracks
+  which pixels are 2D overlay; `src/gl/renderer.*` draws both with OpenGL.
+- `docs/graphics.md` – the game's 3D graphics: formats, routines, addresses.
 - `docs/game.md` – what is known about the disk and the game code.
 
 Rules:
 - Never commit disk images or extracted game data.
+- `SceneCapture` only observes: `--opengl` must not change the emulation.
+- `glshot` in a script takes an OpenGL picture, also headless; compare it with
+  `shot` from the same frame.
 - Test with `ctest --test-dir build` and `tests/smoke.sh DISK [OUTDIR]`; look
   at the screenshots. Headless runs are deterministic and about 10 times
   faster than real time.

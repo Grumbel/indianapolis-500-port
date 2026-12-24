@@ -33,6 +33,15 @@ or, with CMake, SDL2 and zlib installed (`nix develop` provides them):
 `--help` lists the options. `--disk-speed 10` shortens loading,
 `--cpu-speed 4` gives the 3D view a higher frame rate than an Amiga 500 could.
 
+### OpenGL
+
+`--opengl` draws the 3D view with OpenGL 3.3 at the resolution of the window,
+with antialiasing (`--msaa N`). Cockpit, mirrors, text and menus stay as they
+are. Alt+G switches between this and the original's picture. The frame rate is
+still that of the game: combine it with `--cpu-speed 4` or more.
+[docs/graphics.md](docs/graphics.md) describes how the original draws and how
+this works.
+
 ## Controls
 
 The game reads the Amiga keyboard, mouse and joystick:
@@ -46,6 +55,7 @@ The game reads the Amiga keyboard, mouse and joystick:
 | Gamepad stick or d-pad, A / B | joystick, fire button |
 | Click into the window / F12 | capture / release the mouse |
 | F11 or Alt+Return | full screen |
+| Alt+G | with `--opengl`: original / OpenGL 3D view |
 
 Before the first drive the game asks a question about a pictured car, to be
 looked up in the original manual. The `[a]` and `[a2]` dumps take any answer.

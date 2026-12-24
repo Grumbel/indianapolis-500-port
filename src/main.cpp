@@ -3,6 +3,8 @@
 
 // Indianapolis 500: The Simulation -- SDL2 front end.
 #include "amiga/machine.hpp"
+#include "game/scene.hpp"
+#include "gl/renderer.hpp"
 #include "keymap.hpp"
 #include "script.hpp"
 
@@ -29,7 +31,8 @@ struct Options {
   amiga::Machine::Config machine;
   std::string disk, script, wav, save_dir;
   int scale = 3;
-  bool fullscreen = false, headless = false, save = true;
+  bool fullscreen = false, headless = false, save = true, opengl = false;
+  int msaa = 8;
   long frames = -1;
 };
 
@@ -44,6 +47,9 @@ void usage(FILE* out) {
           "  --disk-speed N     N times the speed of the disk drive (1-100, default 1)\n"
           "  --scale N          window size, N x 320x240 (default 3)\n"
           "  --fullscreen       start in full screen (toggle: F11 or Alt+Return)\n"
+          "  --opengl           draw the 3D view with OpenGL at the window's resolution\n"
+          "                     (toggle: Alt+G)\n"
+          "  --msaa N           antialiasing samples for --opengl (1-16, default 8)\n"
           "  --save-dir DIR     where changes to the disk are kept\n"
           "                     (default: $XDG_DATA_HOME/indianapolis500)\n"
           "  --no-save          discard changes to the disk\n"
@@ -56,12 +62,13 @@ void usage(FILE* out) {
           "  --verbose          log disk accesses\n");
 }
 
-bool write_ppm(const std::string& path, const std::vector<uint32_t>& fb) {
+// Writes a picture with every line repeated `repeat` times.
+bool write_ppm(const std::string& path, const std::vector<uint32_t>& pixels, int w, int h, int repeat) {
   std::ofstream out(path, std::ios::binary);
-  out << "P6\n" << amiga::FB_W << " " << amiga::FB_H * 2 << "\n255\n";
-  for (int y = 0; y < amiga::FB_H * 2; ++y)
-    for (int x = 0; x < amiga::FB_W; ++x) {
-      uint32_t c = fb[size_t(y / 2) * amiga::FB_W + size_t(x)];
+  out << "P6\n" << w << " " << h * repeat << "\n255\n";
+  for (int y = 0; y < h * repeat; ++y)
+    for (int x = 0; x < w; ++x) {
+      uint32_t c = pixels[size_t(y / repeat) * size_t(w) + size_t(x)];
       out.put(char(c >> 16)).put(char(c >> 8)).put(char(c));
     }
   return bool(out.flush());
@@ -161,8 +168,10 @@ public:
     if (pad_) SDL_GameControllerClose(pad_);
     if (tex_) SDL_DestroyTexture(tex_);
     if (ren_) SDL_DestroyRenderer(ren_);
+    gl_.reset();
+    if (context_) SDL_GL_DeleteContext(context_);
     if (win_) SDL_DestroyWindow(win_);
-    if (!opt_.headless) SDL_Quit();
+    if (!opt_.headless || opt_.opengl) SDL_Quit();
   }
 
   bool init() {
@@ -174,18 +183,16 @@ public:
       fprintf(stderr, "indy500: cannot write %s\n", opt_.wav.c_str());
       return false;
     }
-    if (opt_.headless) return true;
+    if (opt_.headless) {
+      if (!opt_.opengl) return true;
+      SDL_SetHint(SDL_HINT_VIDEODRIVER, "offscreen");  // SDL_VIDEODRIVER overrides this
+      if (SDL_Init(SDL_INIT_VIDEO) != 0) return sdl_error("SDL_Init");
+      return open_gl_window(SDL_WINDOW_HIDDEN);
+    }
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) return sdl_error("SDL_Init");
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
-    win_ = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 320 * opt_.scale, 240 * opt_.scale,
-                            SDL_WINDOW_RESIZABLE | (opt_.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
-    if (!win_) return sdl_error("SDL_CreateWindow");
-    ren_ = SDL_CreateRenderer(win_, -1, 0);
-    if (!ren_) return sdl_error("SDL_CreateRenderer");
-    // 320x200 fills a 4:3 screen on an NTSC monitor.
-    SDL_RenderSetLogicalSize(ren_, 640, 480);
-    tex_ = SDL_CreateTexture(ren_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, amiga::FB_W, amiga::FB_H);
-    if (!tex_) return sdl_error("SDL_CreateTexture");
+    const Uint32 flags = SDL_WINDOW_RESIZABLE | (opt_.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    if (!(opt_.opengl ? open_gl_window(flags) : open_window(flags))) return false;
     SDL_AudioSpec want{};
     want.freq = AUDIO_RATE;
     want.format = AUDIO_S16SYS;
@@ -198,12 +205,43 @@ public:
     return true;
   }
 
+private:
+  bool open_window(Uint32 flags) {
+    win_ = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 320 * opt_.scale, 240 * opt_.scale, flags);
+    if (!win_) return sdl_error("SDL_CreateWindow");
+    ren_ = SDL_CreateRenderer(win_, -1, 0);
+    if (!ren_) return sdl_error("SDL_CreateRenderer");
+    // 320x200 fills a 4:3 screen on an NTSC monitor.
+    SDL_RenderSetLogicalSize(ren_, 640, 480);
+    tex_ = SDL_CreateTexture(ren_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, amiga::FB_W, amiga::FB_H);
+    return tex_ || sdl_error("SDL_CreateTexture");
+  }
+
+  bool open_gl_window(Uint32 flags) {
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    win_ = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 320 * opt_.scale, 240 * opt_.scale,
+                            flags | SDL_WINDOW_OPENGL);
+    if (!win_) return sdl_error("SDL_CreateWindow");
+    context_ = SDL_GL_CreateContext(win_);
+    if (!context_) return sdl_error("OpenGL 3.3");
+    SDL_GL_SetSwapInterval(0);  // pace() keeps the time
+    scene_ = std::make_unique<game::SceneCapture>(m_);
+    gl_ = std::make_unique<gl::Renderer>(opt_.msaa);
+    if (gl_->ok()) return true;
+    fprintf(stderr, "indy500: OpenGL: %s\n", gl_->error().c_str());
+    return false;
+  }
+
+public:
   int run(DiskStore& store) {
     m_.set_host(this);
     while (!quit_ && !m_.halted()) {
       run_script();
       if (!opt_.headless) poll_events();
       if (quit_) break;
+      if (scene_) scene_->update();
       m_.run_frame();
       store.update(m_.floppy);
       if (opt_.frames >= 0 && m_.frame_count() >= uint64_t(opt_.frames)) break;
@@ -217,6 +255,14 @@ public:
   void frame(const uint32_t* pixels, const int16_t* audio, size_t n) override {
     wav_.add(audio, n);
     if (opt_.headless) return;
+    if (gl_) {
+      int w = 0, h = 0;
+      SDL_GL_GetDrawableSize(win_, &w, &h);
+      gl_->draw(m_, *scene_, w, h, smooth_);
+      SDL_GL_SwapWindow(win_);
+      pace(audio, n);
+      return;
+    }
     SDL_UpdateTexture(tex_, nullptr, pixels, amiga::FB_W * 4);
     SDL_SetRenderDrawColor(ren_, 0, 0, 0, 255);
     SDL_RenderClear(ren_);
@@ -266,6 +312,8 @@ private:
           if (down && (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
             bool full = SDL_GetWindowFlags(win_) & SDL_WINDOW_FULLSCREEN_DESKTOP;
             SDL_SetWindowFullscreen(win_, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+          } else if (down && gl_ && sc == SDL_SCANCODE_G && (e.key.keysym.mod & KMOD_ALT)) {
+            smooth_ = !smooth_;
           } else if (sc == SDL_SCANCODE_F12) {
             if (down) set_grab(!grab_);
           } else if (int code = amiga_rawkey(sc); code >= 0 && held_[sc] != down) {
@@ -353,7 +401,23 @@ private:
       } else if (e.cmd == "lmb" || e.cmd == "rmb") {
         m_.mouse_button(e.cmd == "rmb", num(0) != 0);
       } else if (e.cmd == "shot") {
-        if (!write_ppm(arg(0), m_.framebuffer())) fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
+        if (!write_ppm(arg(0), m_.framebuffer(), amiga::FB_W, amiga::FB_H, 2)) fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
+      } else if (e.cmd == "glshot") {
+        if (!gl_) { bad_script(e); return; }
+        const int w = 320 * opt_.scale, h = 240 * opt_.scale;
+        if (!write_ppm(arg(0), gl_->picture(m_, *scene_, w, h), w, h, 1))
+          fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
+      } else if (e.cmd == "ram") {
+        std::ofstream out(arg(0), std::ios::binary);
+        out.write(reinterpret_cast<const char*>(m_.ram), std::streamsize(m_.ram_size));
+      } else if (e.cmd == "profile") {
+        if (!m_.profile) {
+          m_.profile = std::make_unique<amiga::Machine::Profile>();
+          m_.profile->count.resize(m_.ram_size / 2);
+        } else {
+          m_.write_profile(arg(0));
+          m_.profile.reset();
+        }
       } else if (e.cmd == "quit") {
         quit_ = true;
       } else {
@@ -372,6 +436,10 @@ private:
   SDL_Window* win_ = nullptr;
   SDL_Renderer* ren_ = nullptr;
   SDL_Texture* tex_ = nullptr;
+  SDL_GLContext context_ = nullptr;
+  std::unique_ptr<game::SceneCapture> scene_;
+  std::unique_ptr<gl::Renderer> gl_;
+  bool smooth_ = true;  // draw the 3D view with OpenGL
   SDL_AudioDeviceID audio_ = 0;
   SDL_GameController* pad_ = nullptr;
   Uint64 next_frame_ = 0;
@@ -408,6 +476,8 @@ bool parse_args(int argc, char** argv, Options& opt) {
     else if (a == "--disk-speed") opt.machine.disk_speed = number();
     else if (a == "--scale") opt.scale = std::min(number(), 16);
     else if (a == "--fullscreen") opt.fullscreen = true;
+    else if (a == "--opengl") opt.opengl = true;
+    else if (a == "--msaa") opt.msaa = std::min(number(), 16);
     else if (a == "--save-dir") opt.save_dir = value();
     else if (a == "--no-save") opt.save = false;
     else if (a == "--headless") opt.headless = true;

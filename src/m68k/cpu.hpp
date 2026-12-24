@@ -22,6 +22,11 @@ public:
   uint8_t* ram = nullptr;
   uint32_t ram_size = 0;
 
+  // CPU and blitter writes to [watch_start, watch_start + watch_size) are
+  // reported before they happen.
+  uint32_t watch_start = 0, watch_size = 0;
+  virtual void watched_write(uint32_t /*addr*/, int /*bytes*/) {}
+
   uint8_t read8(uint32_t a) {
     a &= 0xFFFFFF;
     if (a < ram_size) {
@@ -47,6 +52,7 @@ public:
   void write8(uint32_t a, uint8_t v) {
     a &= 0xFFFFFF;
     if (a < ram_size) {
+      if (a - watch_start < watch_size) [[unlikely]] watched_write(a, 1);
       ram[a] = v;
       return;
     }
@@ -55,6 +61,7 @@ public:
   void write16(uint32_t a, uint16_t v) {
     a &= 0xFFFFFF;
     if (a + 1 < ram_size) {
+      if (a - watch_start < watch_size) [[unlikely]] watched_write(a, 2);
       ram[a] = uint8_t(v >> 8); ram[a + 1] = uint8_t(v);
       return;
     }
@@ -63,6 +70,7 @@ public:
   void write32(uint32_t a, uint32_t v) {
     a &= 0xFFFFFF;
     if (a + 3 < ram_size) {
+      if (a - watch_start < watch_size) [[unlikely]] watched_write(a, 4);
       ram[a] = uint8_t(v >> 24); ram[a + 1] = uint8_t(v >> 16);
       ram[a + 2] = uint8_t(v >> 8); ram[a + 3] = uint8_t(v);
       return;

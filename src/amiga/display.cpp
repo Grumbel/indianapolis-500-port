@@ -112,6 +112,7 @@ void Machine::render_line() {
   bool window = line_window(first, last);
   bool active = window && planes > 0 && dma(DMA_BITPLANE) && ddfstop >= ddfstrt;
 
+  LineInfo info{bpl_pt_[0], active ? planes : 0, {}};
   static thread_local uint8_t pix[BEAM_W + 64];
   std::memset(pix, 0, sizeof pix);
   if (active) {
@@ -196,10 +197,13 @@ void Machine::render_line() {
       } else {
         color = pal[c];
       }
-      if (any_sprite && inside && spr[x] && (c == 0 || spr_pair[x] < behind)) color = pal[spr[x]];
+      bool sprite = any_sprite && inside && spr[x] && (c == 0 || spr_pair[x] < behind);
+      if (sprite) color = pal[spr[x]];
       int fx = x - FB_HSTART * 2;
-      if (fx >= 0) out[fx] = rgb(color);
+      if (fx >= 0) out[fx] = rgb(color) | (sprite ? 0xFF000000u : 0u);
     }
+    info.palette = pal;
+    line_info_[size_t(fy)] = info;
   }
   for (const ColorWrite& w : color_writes_) color_[w.index] = w.value;
 }

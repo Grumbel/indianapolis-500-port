@@ -5,7 +5,8 @@
 //   <frame> <command> [args]      "+N" counts from the previous event
 //   key <SDL scancode name, "_" for space> [down|up|tap]
 //   joy <subset of udlrf, or ->   mouse <dx> <dy>   lmb|rmb <0|1>
-//   shot <file.ppm>   quit
+//   shot <file.ppm>   glshot <file.ppm> (with --opengl)   quit
+//   ram <file>   profile <file> (first use starts it, the second writes it)
 #pragma once
 
 #include <cstdint>

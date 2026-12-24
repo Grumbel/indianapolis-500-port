@@ -22,9 +22,12 @@ void Machine::blit(int w, int h) {
       uint32_t(sign * int16_t(reg(0x060) & 0xFFFE)), uint32_t(sign * int16_t(reg(0x066) & 0xFFFE))};
   uint16_t aold = 0, bold = 0;
   bool zero = true;
+  auto watched = [this](uint32_t addr) { return observer_ && addr - watch_start < watch_size; };
   for (int y = 0; y < h; ++y) {
     bool carry = con1 & 4;
     for (int x = 0; x < w; ++x) {
+      // The channel that reads back what D is about to overwrite.
+      const bool back_b = use[1] && blt_pt_[1] == blt_pt_[3], back_c = use[2] && blt_pt_[2] == blt_pt_[3];
       for (size_t ch = 0; ch < 3; ++ch)
         if (use[ch]) { blt_dat_[ch] = read16(blt_pt_[ch]); blt_pt_[ch] += inc; }
       uint16_t a = blt_dat_[0], b = blt_dat_[1];
@@ -43,6 +46,12 @@ void Machine::blit(int w, int h) {
       uint16_t d = blitter_minterm(lf, as, bs, blt_dat_[2]);
       if (fill) d = blitter_fill_word(d, carry, exclusive);
       if (d) zero = false;
+      if (use[3] && watched(blt_pt_[3])) [[unlikely]] {
+        uint16_t opaque = 0xFFFF;
+        if (!fill && back_b) opaque = uint16_t(~(blitter_minterm(lf, as, 0, blt_dat_[2]) ^ blitter_minterm(lf, as, 0xFFFF, blt_dat_[2])));
+        else if (!fill && back_c) opaque = uint16_t(~(blitter_minterm(lf, as, bs, 0) ^ blitter_minterm(lf, as, bs, 0xFFFF)));
+        observer_->memory_write(blt_pt_[3], opaque);
+      }
       if (use[3]) { write16(blt_pt_[3], d); blt_pt_[3] += inc; }
     }
     for (size_t ch = 0; ch < 4; ++ch)
@@ -87,7 +96,11 @@ void Machine::blit_line(int len) {
     err = int16_t(err + (sign ? bmod : amod));
     sign = err < 0;
     bshift = (bshift - 1) & 15;
-    if ((con0 & 0x100) && draw) write16(at, d);
+    if ((con0 & 0x100) && draw) {
+      if (observer_ && at - watch_start < watch_size) [[unlikely]]
+        observer_->memory_write(at, uint16_t(~(blitter_minterm(lf, a, b, 0) ^ blitter_minterm(lf, a, b, 0xFFFF))));
+      write16(at, d);
+    }
     dpt = cpt;
   }
   blt_pt_[0] = (blt_pt_[0] & 0xFFFF0000) | uint16_t(err);

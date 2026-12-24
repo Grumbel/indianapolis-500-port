@@ -13,6 +13,8 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,26 @@ public:
   virtual int audio_rate() const = 0;
   // Once per frame: FB_W x FB_H XRGB pixels and interleaved stereo samples.
   virtual void frame(const uint32_t* pixels, const int16_t* audio, size_t audio_frames) = 0;
+};
+
+class Machine;
+
+// Watches the running program without changing what it does.
+class Observer {
+public:
+  virtual ~Observer() = default;
+  // The CPU is about to execute an instruction marked with Machine::hook().
+  virtual void execute(Machine& machine, uint32_t pc) = 0;
+  // A word in the watched memory range is written. `opaque` has the bits whose
+  // new value does not depend on what was there before.
+  virtual void memory_write(uint32_t addr, uint16_t opaque) = 0;
+};
+
+// How a line of the framebuffer was displayed.
+struct LineInfo {
+  uint32_t plane0 = 0;  // address of its first bitplane word
+  int planes = 0;
+  std::array<uint16_t, 32> palette{};
 };
 
 class Machine final : public m68k::Bus {
@@ -55,10 +77,27 @@ public:
   double frames_per_second() const { return clock_hz_ / (line_clocks_ * double(lines_)); }
   const std::vector<uint32_t>& framebuffer() const { return fb_; }
 
+  // XRGB pixels; the top byte is 255 where a hardware sprite is on top.
+  const std::array<LineInfo, FB_H>& lines() const { return line_info_; }
+
+  void set_observer(Observer* observer) { observer_ = observer; hooks_.assign(ram_size / 2, 0); }
+  void hook(uint32_t pc) { if (pc / 2 < hooks_.size()) hooks_[pc / 2] = 1; }
+  void clear_hooks() { hooks_.assign(hooks_.size(), 0); }
+
   void key(uint8_t rawkey, bool down);
   void mouse_move(int dx, int dy);
   void mouse_button(int button, bool down);  // 0 = left, 1 = right
   void joystick(bool up, bool down, bool left, bool right, bool fire);
+
+  // Execution profile for reverse engineering: per instruction address the
+  // number of executions, and the calls (JSR/BSR) seen. Off unless enabled.
+  struct Profile {
+    std::vector<uint32_t> count;                      // by address / 2
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> calls;  // caller, callee
+    std::map<uint32_t, std::pair<uint32_t, uint64_t>> blits;  // pc: blits, words
+  };
+  std::unique_ptr<Profile> profile;
+  bool write_profile(const std::string& path) const;
 
   m68k::Cpu cpu;
   Floppy floppy;
@@ -103,12 +142,15 @@ private:
   uint8_t cia_read(int cia, int r);
   void cia_write(int cia, int r, uint8_t v);
 
+  void watched_write(uint32_t addr, int bytes) override;
+
   // timing
   void sync_cias();
   void run_line();
   void raise(uint16_t bit);
   void update_irq();
   bool exec_call();
+  void step_profiled();
   void finish_blit();
 
   // keyboard
@@ -137,6 +179,10 @@ private:
   Host* host_ = nullptr;
   std::vector<uint8_t> chip_;
   std::vector<uint32_t> fb_;
+  std::array<LineInfo, FB_H> line_info_{};
+  Observer* observer_ = nullptr;
+  std::vector<uint8_t> hooks_;
+  bool blitting_ = false;  // the blitter reports its writes itself
   bool halted_ = false;
 
   double clock_hz_ = 0;     // 68000 clock at normal speed

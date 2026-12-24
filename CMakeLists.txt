@@ -29,10 +29,14 @@ target_include_directories(amiga PUBLIC src)
 target_link_libraries(amiga PUBLIC ZLIB::ZLIB)
 target_compile_options(amiga PRIVATE -Wall -Wextra)
 
-add_executable(indy500 src/main.cpp)
+add_library(game STATIC src/game/scene.cpp)
+target_link_libraries(game PUBLIC amiga)
+target_compile_options(game PRIVATE -Wall -Wextra)
+
+add_executable(indy500 src/main.cpp src/gl/renderer.cpp)
 target_include_directories(indy500 PRIVATE ${SDL2_INCLUDE_DIRS})
 target_compile_options(indy500 PRIVATE -Wall -Wextra)
-target_link_libraries(indy500 PRIVATE amiga ${SDL2_LIBRARIES})
+target_link_libraries(indy500 PRIVATE game ${SDL2_LIBRARIES})
 install(TARGETS indy500 DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 if(BUILD_TESTING)

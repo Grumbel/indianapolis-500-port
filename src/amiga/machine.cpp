@@ -145,7 +145,9 @@ void Machine::run_line() {
       cpu.cycles = blit_busy_ ? std::clamp(blit_done_, cpu.cycles + 4, end) : end;
       continue;
     }
-    cpu.step();
+    if (observer_ && cpu.pc / 2 < hooks_.size() && hooks_[cpu.pc / 2]) [[unlikely]] observer_->execute(*this, cpu.pc);
+    if (profile) [[unlikely]] step_profiled();
+    else cpu.step();
   }
   render_line();
   audio_line();
@@ -171,7 +173,32 @@ void Machine::run_frame() {
   audio_.clear();
 }
 
+void Machine::step_profiled() {
+  uint32_t pc = cpu.pc, sp = cpu.a[7];
+  uint16_t op = read16(pc);
+  if (pc / 2 < profile->count.size()) ++profile->count[pc / 2];
+  cpu.step();
+  bool call = (op & 0xFF00) == 0x6100 || (op & 0xFFC0) == 0x4E80;
+  if (call && cpu.a[7] == sp - 4) ++profile->calls[{pc, cpu.pc}];
+}
+
+bool Machine::write_profile(const std::string& path) const {
+  FILE* f = fopen(path.c_str(), "w");
+  if (!f) return false;
+  for (size_t i = 0; i < profile->count.size(); ++i)
+    if (profile->count[i]) fprintf(f, "x %06zx %u\n", i * 2, profile->count[i]);
+  for (auto& [c, n] : profile->calls) fprintf(f, "c %06x %06x %u\n", c.first, c.second, n);
+  for (auto& [pc, b] : profile->blits) fprintf(f, "b %06x %u %llu\n", pc, b.first, (unsigned long long)b.second);
+  return fclose(f) == 0;
+}
+
 // ---- bus -----------------------------------------------------------------
+
+void Machine::watched_write(uint32_t addr, int bytes) {
+  if (blitting_ || !observer_) return;
+  if (bytes == 1) observer_->memory_write(addr & ~1u, (addr & 1) ? 0x00FF : 0xFF00);
+  else for (int i = 0; i < bytes; i += 2) observer_->memory_write(addr + uint32_t(i), 0xFFFF);
+}
 
 uint8_t Machine::io_read8(uint32_t addr) {
   if ((addr & 0xFFF000) == CUSTOM) {
@@ -309,7 +336,13 @@ void Machine::custom_write(uint32_t r, uint16_t v) {
     case 0x058: {  // BLTSIZE starts the blitter
       int h = v >> 6 ? v >> 6 : 1024, w = v & 0x3F ? v & 0x3F : 64;
       if (blit_busy_) finish_blit();
+      if (profile) {
+        auto& b = profile->blits[cpu.op_pc];
+        ++b.first;
+        b.second += uint64_t(h) * uint64_t((reg(0x042) & 1) ? 1 : w);
+      }
       int per_word = 8;  // clocks
+      blitting_ = true;
       if (reg(0x042) & 1) {
         blit_line(h);
         w = 1;
@@ -318,6 +351,7 @@ void Machine::custom_write(uint32_t r, uint16_t v) {
         int con = reg(0x040);
         per_word = 4 + ((con & 0x400) ? 2 : 0) + ((con & 0x300) == 0x300 ? 2 : 0);
       }
+      blitting_ = false;
       blit_busy_ = true;
       blit_done_ = cpu.cycles + int64_t(w) * h * per_word * config_.cpu_speed;
       return;
