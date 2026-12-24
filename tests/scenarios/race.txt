@@ -1,0 +1,15 @@
+# Start a 10 lap race and drive into the first turn. For --disk-speed 4.
+4500 lmb 1
+4506 lmb 0
+4900 shot question.ppm
+5000 key 1
+5040 key Return
+5450 shot menu.ppm
+5500 key Down
+5530 key Down
+5600 key Return
+6200 key Return
+6700 key Return
+7000 key Up down
+7400 shot race1.ppm
+7900 shot race2.ppm
