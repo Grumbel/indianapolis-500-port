@@ -10,6 +10,7 @@
 //     eyes of a headset side by side, with OpenGL)
 //   save <file>   load <file> (savestates)
 //   pad <steer -1..1> <throttle 0..1> <brake 0..1> (kept until changed)
+//   button <SDL gamepad button name> [down|up|tap]
 //   menu toggle|<key name> (the port's menu; headless, the game goes on)
 //   set <setting> <number> (as in the settings file)
 //   ram <file>   profile <file> (first use starts it, the second writes it)

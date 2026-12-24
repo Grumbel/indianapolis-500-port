@@ -67,7 +67,7 @@ The game reads the Amiga keyboard, mouse and joystick:
 |---|---|
 | Arrow keys or keypad 8 / 4 / 6 / 5 / 2 | throttle, steering, brake, reverse; menu selection |
 | Return, mouse click | select, "click to drive" |
-| Space, Return | in the pits: choose, change |
+| Space (back: Backspace), Return | in the pits: choose, change |
 | F1–F10, `,` `.` | car adjustments |
 | Click into the window | capture the mouse |
 | F12 | the port's menu: savestates, graphics, controls; releases the mouse |
@@ -78,9 +78,14 @@ The game reads the Amiga keyboard, mouse and joystick:
 |---|---|
 | Left stick | analog steering, finer at high speed; joystick in menus |
 | Left / right trigger | throttle / brake, analog (can be swapped in the menu) |
-| D-pad, A, B | joystick; full throttle, brake |
+| A, B | full throttle, brake; select in menus |
+| Brake, pressed again at a standstill | reverse, until the throttle is used |
+| D-pad up / down | driving and in the pits: previous / next screen (F1–F10, and the pit crew in the pit box); joystick in menus |
+| D-pad left / right | lower / raise the value shown, hold to repeat |
+| Shoulder buttons | previous / next wheel or item of the screen |
 | X | hold the speed (key C); in menus Space |
-| Y, Back, shoulder buttons | Return, Escape, `,` and `.` |
+| Y | Return: in the pit box, carry out the change (fuel, tires) |
+| Back | Escape: the game's menu |
 | Start | the port's menu |
 
 Before the first drive the game asks a question about a pictured car, to be

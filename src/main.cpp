@@ -714,6 +714,10 @@ private:
       if (!menu_.open()) pad_wait_ = true;
       return;
     }
+    if (down && controls_.driving()) {
+      pad_adjust_at_ = SDL_GetTicks64() + 400;
+      if (adjust(b)) return;
+    }
     // The rest of the buttons are keys.
     SDL_Scancode sc = SDL_SCANCODE_UNKNOWN;
     switch (b) {
@@ -730,6 +734,32 @@ private:
       held_[sc] = down;
       m_.key(uint8_t(code), down);
     }
+  }
+
+  // The car's screens, in the pits and while driving: up and down choose one of
+  // F1 to F10 or the pit crew's, left and right change the value.
+  bool adjust(SDL_GameControllerButton b) {
+    switch (b) {
+      case SDL_CONTROLLER_BUTTON_DPAD_UP: case SDL_CONTROLLER_BUTTON_DPAD_DOWN: {
+        const int count = game::Controls::PIT_CREW + controls_.in_pit_box();
+        const int step = b == SDL_CONTROLLER_BUTTON_DPAD_UP ? count - 1 : 1;
+        const int at = (std::max(controls_.screen(), 0) + step) % count;
+        if (at == game::Controls::PIT_CREW) controls_.show_pit_crew();
+        else tap(SDL_Scancode(SDL_SCANCODE_F1 + at));
+        return true;
+      }
+      case SDL_CONTROLLER_BUTTON_DPAD_LEFT: tap(SDL_SCANCODE_COMMA); return true;
+      case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: tap(SDL_SCANCODE_PERIOD); return true;
+      case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: tap(SDL_SCANCODE_BACKSPACE); return true;  // wheel or item
+      case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: tap(SDL_SCANCODE_SPACE); return true;
+      default: return false;
+    }
+  }
+
+  void tap(SDL_Scancode sc, int frames = 3) {
+    const uint8_t code = uint8_t(amiga_rawkey(sc));
+    m_.key(code, true);
+    releases_.push_back({m_.frame_count() + uint64_t(frames), code});
   }
 
   // Beyond the dead zone, 0 to 1 and finer around the center.
@@ -766,8 +796,12 @@ private:
       auto trigger = [](int v) { return std::clamp((float(v) - 1500) / (32000 - 1500), 0.0f, 1.0f); };
       float throttle = trigger(axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT)), brake = trigger(axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
       if (settings_.swap_triggers) std::swap(throttle, brake);
-      controls_.set(stick(x), throttle, brake);
-      m_.joystick(up, down || second, left, right, fire);  // fire is full throttle
+      controls_.set(stick(x), fire ? 1 : throttle, second ? 1 : brake);
+      m_.joystick(false, false, false, false, false);
+      if (const Uint64 now = SDL_GetTicks64(); (left || right) && now >= pad_adjust_at_) {
+        adjust(left ? SDL_CONTROLLER_BUTTON_DPAD_LEFT : SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        pad_adjust_at_ = now + 130;
+      }
       return;
     }
     controls_.set(0, 0, 0);
@@ -836,6 +870,11 @@ private:
       } else if (e.cmd == "pad") {
         auto value = [&arg](size_t i) { return float(std::atof(arg(i).c_str())); };
         controls_.set(value(0), value(1), value(2));
+      } else if (e.cmd == "button") {
+        const SDL_GameControllerButton b = SDL_GameControllerGetButtonFromString(arg(0).c_str());
+        if (b == SDL_CONTROLLER_BUTTON_INVALID) { bad_script(e); return; }
+        if (arg(1) != "up") pad_button(b, true);
+        if (arg(1) != "down") pad_button(b, false);
       } else if (e.cmd == "save" || e.cmd == "load") {
         const std::string error = e.cmd == "save" ? write_state(arg(0), m_, store_.checksum()) : load_state(arg(0));
         if (!error.empty()) { fprintf(stderr, "indy500: %s\n", error.c_str()); bad_script(e); return; }
@@ -901,7 +940,7 @@ private:
   SDL_GameController* pad_ = nullptr;
   SDL_Scancode pad_keys_[SDL_CONTROLLER_BUTTON_MAX] = {};  // sent for buttons that are down
   int pad_dir_ = 0;
-  Uint64 pad_repeat_ = 0;
+  Uint64 pad_repeat_ = 0, pad_adjust_at_ = 0;
   bool pad_wait_ = false;
   Uint64 next_frame_ = 0;
   bool quit_ = false, grab_ = false;

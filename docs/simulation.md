@@ -56,7 +56,14 @@ as well.
 - **Throttle** `$92708` and **brake** `$9270c`: 0–`$e000`, up `$4000`, down
   `$2000` per step, so a key press takes a quarter of a second to full throttle.
 - **Cruise** `$92702` holds a speed by nudging the throttle.
-- The port's gamepad writes these three variables directly
+- **Reverse** `$92706`: set in each step while keypad 2 is held without throttle or
+  brake; the rear wheels then push backward with a constant force (`$8b446`),
+  there is no reverse gear.
+- **Screens** above the view: `$92716` is the item shown, 0–22 for F1–F10 and
+  23–27 for the pit crew, which appears while `$9271a` bit 0 is set: standing in
+  the pit box. Tables per item: next `$92406`, previous `$92422`, Return `$921ee`,
+  `.` `$922ce`, `,` `$9233e`.
+- The port's gamepad writes these variables directly
   (`src/game/controls.cpp`).
 
 ## The car
