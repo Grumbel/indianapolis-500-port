@@ -1,0 +1,56 @@
+# Playing in a headset (`--vr`)
+
+    indy500 --vr DISK
+
+Needs a program built with the OpenXR loader (CMake says `OpenXR (--vr): ON`; the Nix
+package has it) and a running OpenXR runtime with OpenGL: SteamVR, Monado,
+WiVRn. The window has to use X11 (GLX), or EGL with Monado and WiVRn. Linux only.
+
+Controls are the same as without a headset; a gamepad works without the window
+having the focus, the keyboard does not. The controllers of the headset are not used.
+
+- **Recenter**: Ctrl+R, a press on the right stick, or Graphics in the menu. Also
+  done at the start. The driver's place is where the head is then.
+- **Cockpit distance**, 40 cm to 2 m, 70 cm at first (Graphics).
+- **Horizon**: tilts with the car (the banking is 9°), or stays level (Graphics), which some
+  stomachs prefer.
+
+## What is seen
+
+- The track around the driver, from the same model as in the window
+  (docs/graphics.md), once for each eye from its own place. Nothing in it is a flat trick,
+  except the clouds and the pit crews, so depth is right at any distance. One meter is 19.685 units
+  of the game; the distance of the eyes is the headset's.
+- The game's own screen (cockpit, mirrors, lap information, text) is a flat picture in
+  front of the seat, transparent where the 3D view is. In directions it is
+  where the original has it, so the cockpit fits the road.
+- Menus and everything without a 3D view: the screen, 2.4 m wide at 2 m.
+- The window shows the middle of the left eye's picture.
+- The head can move half a meter from the seat.
+- The own car has no body around the driver: looking down or back shows the track.
+
+## How
+
+- `gl::Vr` (`src/gl/vr.cpp`) is the session: finds the window's GLX or EGL context,
+  waits for the headset, gives the eyes relative to the seat (`gl::Eye`), copies
+  the finished pictures to the headset's.
+- `gl::Renderer::prepare` uploads what one moment needs, `draw_eye` draws it for one eye.
+- **Pace**: the emulated machine keeps its 60 frames per second by the clock. The headset
+  gets as many pictures as fit before the next frame (`vr_pace` in `src/main.cpp`), each
+  with the cars and camera interpolated for its moment. A slow headset or computer costs
+  pictures, not the game's speed.
+- If the headset goes to sleep, the game goes on in the window.
+- SteamVR loads libuuid, libGL, libEGL and libvulkan by name and does not know
+  Nix's paths. They are loaded before OpenXR starts, from the program's RUNPATH.
+
+## Testing without a headset
+
+- `vrshot FILE YAW PITCH ROLL` in a script (`src/script.hpp`) writes the pictures of both
+  eyes; works with `--headless --opengl`.
+- The whole session with Monado's simulated headset and no display (its standard input must be a pipe):
+
+      sleep 1000 | XRT_COMPOSITOR_NULL=1 monado-service &
+      SDL_VIDEODRIVER=offscreen XR_RUNTIME_JSON=.../share/openxr/1/openxr_monado.json indy500 --vr DISK
+
+  Done with Monado 25.1 for EGL and GLX (Xvfb): the race runs at full speed,
+  clean exit. **Not yet seen in a real headset, nor tried with SteamVR.**

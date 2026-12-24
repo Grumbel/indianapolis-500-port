@@ -3,6 +3,7 @@
 
 // Checks the shape of the track and the motion between the game's pictures.
 #include "game/timeline.hpp"
+#include "gl/view.hpp"
 
 #include <cstdio>
 
@@ -75,7 +76,24 @@ void timeline() {
 }
 }  // namespace
 
+void eyes() {
+  const game::Camera c{{100, 200, 15}, 0.7f, 0.05f, 0.1f};
+  gl::View plain;
+  gl::set_direction(plain, c);
+  auto same = [](game::Vec3 a, game::Vec3 b) { return length(a - b) < 1e-3f; };
+  const gl::View v = gl::eye_view(c, gl::Eye{}, false);
+  check(same(v.forward, plain.forward) && same(v.right, plain.right) && same(v.up, plain.up) && same(v.eye, c.at), "eye of a head at rest");
+  const gl::View right = gl::eye_view(c, gl::turned_eye(game::PI / 2, 0, 0, 0), false);
+  check(same(right.forward, plain.right) && same(right.up, plain.up), "looking to the right");
+  const gl::View up = gl::eye_view(c, gl::turned_eye(0, game::PI / 2, 0, 0), false);
+  check(same(up.forward, plain.up) && same(up.right, plain.right), "looking up");
+  const gl::View side = gl::eye_view(c, gl::turned_eye(0, 0, 0, 0.032f), false);
+  check(same(side.eye, c.at + plain.right * (0.032f * game::UNITS_PER_METER)), "place of the right eye");
+  check(near(gl::eye_view(c, gl::Eye{}, true).up.z, 1, 1e-6f), "level horizon");
+}
+
 int main() {
+  eyes();
   track();
   timeline();
   if (!failures) printf("PASS\n");

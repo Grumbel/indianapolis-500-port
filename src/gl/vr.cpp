@@ -1,0 +1,425 @@
+// SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "gl/vr.hpp"
+
+#if defined(INDY500_OPENXR)
+
+// The platform types of the graphics bindings, without the platforms' headers:
+// the handles come from the current context.
+struct _XDisplay;
+typedef struct _XDisplay Display;
+typedef struct __GLXFBConfigRec* GLXFBConfig;
+typedef unsigned long GLXDrawable;
+typedef struct __GLXcontextRec* GLXContext;
+typedef void* EGLDisplay;
+typedef void* EGLConfig;
+typedef void* EGLContext;
+typedef unsigned int EGLenum;
+#define XR_USE_PLATFORM_XLIB
+#define XR_USE_PLATFORM_EGL
+#define XR_USE_GRAPHICS_API_OPENGL
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+
+#include <SDL.h>
+#include <SDL_opengl.h>
+#include <SDL_opengl_glext.h>
+#include <dlfcn.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+// OpenXR's structures are meant to be begun with their type alone.
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+
+namespace gl {
+
+namespace {
+
+struct Functions {
+  PFNGLGENFRAMEBUFFERSPROC GenFramebuffers;
+  PFNGLDELETEFRAMEBUFFERSPROC DeleteFramebuffers;
+  PFNGLBINDFRAMEBUFFERPROC BindFramebuffer;
+  PFNGLFRAMEBUFFERTEXTURE2DPROC FramebufferTexture2D;
+  PFNGLBLITFRAMEBUFFERPROC BlitFramebuffer;
+  decltype(&::glDisable) Disable;
+  bool load() {
+    bool all = true;
+    auto get = [&all](auto& f, const char* name) {
+      f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(SDL_GL_GetProcAddress(name));
+      all = all && f;
+    };
+    get(GenFramebuffers, "glGenFramebuffers");
+    get(DeleteFramebuffers, "glDeleteFramebuffers");
+    get(BindFramebuffer, "glBindFramebuffer");
+    get(FramebufferTexture2D, "glFramebufferTexture2D");
+    get(BlitFramebuffer, "glBlitFramebuffer");
+    get(Disable, "glDisable");
+    return all;
+  }
+} f;
+
+// A function of the library that made the current context. SDL loads it
+// privately, so it is not among the program's own symbols.
+template <class F> F library_function(const char* name) {
+  void* p = dlsym(RTLD_DEFAULT, name);
+  for (const char* library : {"libGLX.so.0", "libGL.so.1", "libEGL.so.1"}) {
+    if (p) break;
+    if (void* h = dlopen(library, RTLD_LAZY | RTLD_NOLOAD)) p = dlsym(h, name);
+  }
+  return reinterpret_cast<F>(p);
+}
+
+bool current_glx(XrGraphicsBindingOpenGLXlibKHR& b) {
+  auto get_context = library_function<GLXContext (*)()>("glXGetCurrentContext");
+  auto get_display = library_function<Display* (*)()>("glXGetCurrentDisplay");
+  auto get_drawable = library_function<GLXDrawable (*)()>("glXGetCurrentDrawable");
+  if (!get_context || !get_display || !get_drawable || !get_context()) return false;
+  b = {};
+  b.type = XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR;
+  b.glxContext = get_context();
+  b.xDisplay = get_display();
+  b.glxDrawable = get_drawable();
+  // The context's framebuffer configuration and its visual.
+  auto query = library_function<int (*)(Display*, GLXContext, int, int*)>("glXQueryContext");
+  auto choose = library_function<GLXFBConfig* (*)(Display*, int, const int*, int*)>("glXChooseFBConfig");
+  auto visual = library_function<void* (*)(Display*, GLXFBConfig)>("glXGetVisualFromFBConfig");
+  constexpr int GLX_FBCONFIG_ID = 0x8013, GLX_SCREEN = 0x800C;
+  int id = 0, screen = 0, n = 0;
+  if (query && choose && query(b.xDisplay, b.glxContext, GLX_FBCONFIG_ID, &id) == 0 &&
+      query(b.xDisplay, b.glxContext, GLX_SCREEN, &screen) == 0) {
+    const int attributes[] = {GLX_FBCONFIG_ID, id, 0};
+    if (GLXFBConfig* list = choose(b.xDisplay, screen, attributes, &n); list && n > 0) {
+      b.glxFBConfig = list[0];
+      if (void* info = visual ? visual(b.xDisplay, b.glxFBConfig) : nullptr)  // XVisualInfo: Visual*, VisualID, ...
+        b.visualid = uint32_t(static_cast<unsigned long*>(info)[1]);
+    }
+  }
+  return true;
+}
+
+bool current_egl(XrGraphicsBindingEGLMNDX& b) {
+  auto get_context = library_function<EGLContext (*)()>("eglGetCurrentContext");
+  auto get_display = library_function<EGLDisplay (*)()>("eglGetCurrentDisplay");
+  auto get_proc = library_function<PFN_xrEglGetProcAddressMNDX>("eglGetProcAddress");
+  if (!get_context || !get_display || !get_proc || !get_context()) return false;
+  b = {};
+  b.type = XR_TYPE_GRAPHICS_BINDING_EGL_MNDX;
+  b.context = get_context();
+  b.display = get_display();
+  b.getProcAddress = get_proc;
+  auto query = library_function<unsigned (*)(EGLDisplay, EGLContext, int, int*)>("eglQueryContext");
+  auto choose = library_function<unsigned (*)(EGLDisplay, const int*, EGLConfig*, int, int*)>("eglChooseConfig");
+  constexpr int EGL_CONFIG_ID = 0x3028, EGL_NONE = 0x3038;
+  int id = 0, n = 0;
+  if (query && choose && query(b.display, b.context, EGL_CONFIG_ID, &id)) {
+    const int attributes[] = {EGL_CONFIG_ID, id, EGL_NONE};
+    choose(b.display, attributes, &b.config, 1, &n);
+  }
+  return true;
+}
+
+// OpenXR has x to the right, y up and z backward.
+game::Vec3 rotate(const XrQuaternionf& q, game::Vec3 v) {
+  const game::Vec3 u{q.x, q.y, q.z};
+  const game::Vec3 t = game::cross(u, v) * 2;
+  return v + t * q.w + game::cross(u, t);
+}
+
+}  // namespace
+
+struct Vr::Impl {
+  XrInstance instance = XR_NULL_HANDLE;
+  XrSystemId system = XR_NULL_SYSTEM_ID;
+  XrSession session = XR_NULL_HANDLE;
+  XrSpace space = XR_NULL_HANDLE;
+  XrEnvironmentBlendMode blend = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+  bool running = false, frame_begun = false;
+  XrTime display_time = 0;
+  XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+  XrSwapchain chain[2] = {};
+  std::vector<XrSwapchainImageOpenGLKHR> images[2];
+  unsigned framebuffer = 0;
+  int w = 0, h = 0;
+  std::string description;
+
+  // The driver's place in the reference space.
+  bool recenter = true;
+  float seat_yaw = 0;
+  game::Vec3 seat;
+
+  std::string error(const char* what, XrResult r) const {
+    char name[XR_MAX_RESULT_STRING_SIZE] = {};
+    if (instance == XR_NULL_HANDLE || XR_FAILED(xrResultToString(instance, r, name))) snprintf(name, sizeof name, "%d", int(r));
+    return std::string(what) + ": " + name;
+  }
+  std::string init();
+  void poll();
+  void end(bool show);
+  void locate(Eye eyes[2], bool tracked);
+};
+
+std::string Vr::Impl::init() {
+  if (!f.load()) return "no framebuffer objects";
+  XrGraphicsBindingOpenGLXlibKHR glx;
+  XrGraphicsBindingEGLMNDX egl;
+  const bool use_glx = current_glx(glx);
+  if (!use_glx && !current_egl(egl)) return "the window's OpenGL context is neither GLX nor EGL";
+
+  // SteamVR's runtime needs these and looks for them by name, but knows only
+  // the usual paths. What is loaded already is found.
+  for (const char* library : {"libuuid.so.1", "libGL.so.1", "libEGL.so.1", "libvulkan.so.1"}) dlopen(library, RTLD_NOW | RTLD_GLOBAL);
+
+  uint32_t n = 0;
+  if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &n, nullptr)))
+    return "no OpenXR runtime is active (start SteamVR, Monado or WiVRn, or set XR_RUNTIME_JSON)";
+  std::vector<XrExtensionProperties> extensions(n, {XR_TYPE_EXTENSION_PROPERTIES});
+  xrEnumerateInstanceExtensionProperties(nullptr, n, &n, extensions.data());
+  std::vector<const char*> enable{XR_KHR_OPENGL_ENABLE_EXTENSION_NAME};
+  if (!use_glx) enable.push_back(XR_MNDX_EGL_ENABLE_EXTENSION_NAME);
+  for (const char* name : enable)
+    if (std::none_of(extensions.begin(), extensions.end(), [name](const auto& e) { return !strcmp(e.extensionName, name); }))
+      return std::string("the OpenXR runtime does not support ") + name + (use_glx ? "" : "; try SDL_VIDEODRIVER=x11");
+
+  XrInstanceCreateInfo create{XR_TYPE_INSTANCE_CREATE_INFO};
+  snprintf(create.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "Indianapolis 500");
+  create.applicationInfo.applicationVersion = 1;
+  create.applicationInfo.apiVersion = XR_API_VERSION_1_0;
+  create.enabledExtensionCount = uint32_t(enable.size());
+  create.enabledExtensionNames = enable.data();
+  XrResult r = xrCreateInstance(&create, &instance);
+  if (XR_FAILED(r)) {
+    instance = XR_NULL_HANDLE;
+    return error("xrCreateInstance", r) + (r == XR_ERROR_RUNTIME_FAILURE ? " (is the OpenXR runtime running?)" : "");
+  }
+  XrInstanceProperties runtime{XR_TYPE_INSTANCE_PROPERTIES};
+  xrGetInstanceProperties(instance, &runtime);
+
+  XrSystemGetInfo get{XR_TYPE_SYSTEM_GET_INFO};
+  get.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+  r = xrGetSystem(instance, &get, &system);
+  if (r == XR_ERROR_FORM_FACTOR_UNAVAILABLE) return std::string("no headset is connected (") + runtime.runtimeName + ")";
+  if (XR_FAILED(r)) return error("xrGetSystem", r);
+  XrSystemProperties headset{XR_TYPE_SYSTEM_PROPERTIES};
+  xrGetSystemProperties(instance, system, &headset);
+
+  // Has to be asked before a session is created.
+  PFN_xrGetOpenGLGraphicsRequirementsKHR requirements = nullptr;
+  xrGetInstanceProcAddr(instance, "xrGetOpenGLGraphicsRequirementsKHR", reinterpret_cast<PFN_xrVoidFunction*>(&requirements));
+  XrGraphicsRequirementsOpenGLKHR needs{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR};
+  if (requirements) requirements(instance, system, &needs);
+
+  constexpr auto STEREO = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+  XrViewConfigurationView size[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
+  r = xrEnumerateViewConfigurationViews(instance, system, STEREO, 2, &n, size);
+  if (XR_FAILED(r) || n != 2) return error("the headset has no stereo view", r);
+  w = int(std::max(size[0].recommendedImageRectWidth, size[1].recommendedImageRectWidth));
+  h = int(std::max(size[0].recommendedImageRectHeight, size[1].recommendedImageRectHeight));
+  XrEnvironmentBlendMode modes[8];
+  if (XR_SUCCEEDED(xrEnumerateEnvironmentBlendModes(instance, system, STEREO, 8, &n, modes)) && n > 0) blend = modes[0];
+
+  XrSessionCreateInfo session_info{XR_TYPE_SESSION_CREATE_INFO};
+  session_info.next = use_glx ? static_cast<const void*>(&glx) : static_cast<const void*>(&egl);
+  session_info.systemId = system;
+  r = xrCreateSession(instance, &session_info, &session);
+  if (XR_FAILED(r)) { session = XR_NULL_HANDLE; return error("xrCreateSession", r); }
+  XrReferenceSpaceCreateInfo space_info{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+  space_info.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+  space_info.poseInReferenceSpace.orientation.w = 1;
+  r = xrCreateReferenceSpace(session, &space_info, &space);
+  if (XR_FAILED(r)) return error("xrCreateReferenceSpace", r);
+
+  // The Amiga's colors are sRGB values and are copied as they are.
+  xrEnumerateSwapchainFormats(session, 0, &n, nullptr);
+  std::vector<int64_t> formats(n);
+  r = xrEnumerateSwapchainFormats(session, n, &n, formats.data());
+  if (XR_FAILED(r) || formats.empty()) return error("xrEnumerateSwapchainFormats", r);
+  int64_t format = formats[0];
+  for (int64_t want : {int64_t(GL_RGBA8), int64_t(GL_SRGB8_ALPHA8)})
+    if (std::find(formats.begin(), formats.end(), want) != formats.end()) format = want;
+  if (format != GL_SRGB8_ALPHA8) fprintf(stderr, "indy500: the headset has no sRGB pictures, colors may be too bright\n");
+
+  for (int i = 0; i < 2; ++i) {
+    XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+    ci.format = format;
+    ci.sampleCount = ci.faceCount = ci.arraySize = ci.mipCount = 1;
+    ci.width = uint32_t(w);
+    ci.height = uint32_t(h);
+    r = xrCreateSwapchain(session, &ci, &chain[i]);
+    if (XR_SUCCEEDED(r)) r = xrEnumerateSwapchainImages(chain[i], 0, &n, nullptr);
+    if (XR_SUCCEEDED(r)) {
+      images[i].assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR});
+      r = xrEnumerateSwapchainImages(chain[i], n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(images[i].data()));
+    }
+    if (XR_FAILED(r)) return error("xrCreateSwapchain", r);
+  }
+  f.GenFramebuffers(1, &framebuffer);
+  description = std::string(runtime.runtimeName) + ", " + headset.systemName + ", " + std::to_string(w) + "x" + std::to_string(h) + " per eye";
+  return "";
+}
+
+void Vr::Impl::poll() {
+  XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
+  while (xrPollEvent(instance, &event) == XR_SUCCESS) {
+    if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) running = false;
+    if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
+      const auto& change = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
+      if (change.state == XR_SESSION_STATE_READY) {
+        XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
+        begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+        running = XR_SUCCEEDED(xrBeginSession(session, &begin));
+      } else if (change.state == XR_SESSION_STATE_STOPPING) {
+        running = false;
+        xrEndSession(session);
+      } else if (change.state == XR_SESSION_STATE_EXITING || change.state == XR_SESSION_STATE_LOSS_PENDING) {
+        running = false;  // the game goes on in the window
+      }
+    }
+    event = {XR_TYPE_EVENT_DATA_BUFFER};
+  }
+}
+
+void Vr::Impl::end(bool show) {
+  if (!frame_begun) return;
+  frame_begun = false;
+  XrCompositionLayerProjectionView eyes[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}, {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+  for (int i = 0; i < 2; ++i) {
+    eyes[i].pose = views[i].pose;
+    eyes[i].fov = views[i].fov;
+    eyes[i].subImage.swapchain = chain[i];
+    eyes[i].subImage.imageRect.extent = {w, h};
+  }
+  XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+  layer.space = space;
+  layer.viewCount = 2;
+  layer.views = eyes;
+  const auto* layers = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
+  XrFrameEndInfo info{XR_TYPE_FRAME_END_INFO};
+  info.displayTime = display_time;
+  info.environmentBlendMode = blend;
+  info.layerCount = show ? 1 : 0;
+  info.layers = show ? &layers : nullptr;
+  xrEndFrame(session, &info);
+}
+
+void Vr::Impl::locate(Eye eyes[2], bool tracked) {
+  auto position = [&](int i) {
+    const XrVector3f& p = views[i].pose.position;
+    return tracked ? game::Vec3{p.x, p.y, p.z} : game::Vec3{};
+  };
+  const game::Vec3 middle = (position(0) + position(1)) * 0.5f;
+  if (recenter && tracked) {
+    const game::Vec3 ahead = rotate(views[0].pose.orientation, {0, 0, -1}) + rotate(views[1].pose.orientation, {0, 0, -1});
+    seat_yaw = std::atan2(-ahead.x, -ahead.z);
+    seat = middle;
+    recenter = false;
+  }
+  // Not further than half a meter: the car goes on without the driver.
+  const game::Vec3 lean = tracked ? middle - seat : game::Vec3{};
+  const float keep = std::min(1.0f, 0.5f / std::max(length(lean), 1e-6f));
+  const float c = std::cos(seat_yaw), s = std::sin(seat_yaw);
+  // From the reference space to the seat, whose z is forward.
+  auto turn = [c, s](game::Vec3 v) { return game::Vec3{c * v.x - s * v.z, v.y, -(s * v.x + c * v.z)}; };
+  for (int i = 0; i < 2; ++i) {
+    const XrQuaternionf& q = views[i].pose.orientation;
+    Eye& e = eyes[i];
+    e.right = turn(rotate(q, {1, 0, 0}));
+    e.up = turn(rotate(q, {0, 1, 0}));
+    e.forward = turn(rotate(q, {0, 0, -1}));
+    e.at = turn(lean * keep + (position(i) - middle));
+    e.left = std::tan(views[i].fov.angleLeft);
+    e.right_edge = std::tan(views[i].fov.angleRight);
+    e.top = std::tan(views[i].fov.angleUp);
+    e.bottom = std::tan(views[i].fov.angleDown);
+  }
+}
+
+Vr::Vr() : p_(std::make_unique<Impl>()) {}
+
+Vr::~Vr() {
+  if (p_->framebuffer) f.DeleteFramebuffers(1, &p_->framebuffer);
+  if (p_->session != XR_NULL_HANDLE) xrDestroySession(p_->session);
+  if (p_->instance != XR_NULL_HANDLE) xrDestroyInstance(p_->instance);
+}
+
+std::string Vr::init() { return p_->init(); }
+
+Vr::Step Vr::begin_frame(Eye eyes[2]) {
+  Impl& s = *p_;
+  s.poll();
+  if (!s.running) return Step::Idle;
+  XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
+  XrFrameState state{XR_TYPE_FRAME_STATE};
+  if (XR_FAILED(xrWaitFrame(s.session, &wait, &state))) return Step::Idle;
+  XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};
+  if (XR_FAILED(xrBeginFrame(s.session, &begin))) return Step::Idle;
+  s.frame_begun = true;
+  s.display_time = state.predictedDisplayTime;
+  XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};
+  locate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+  locate.displayTime = s.display_time;
+  locate.space = s.space;
+  XrViewState valid{XR_TYPE_VIEW_STATE};
+  uint32_t n = 0;
+  for (XrView& v : s.views) v = {XR_TYPE_VIEW};
+  if (!state.shouldRender || XR_FAILED(xrLocateViews(s.session, &locate, &valid, 2, &n, s.views)) || n != 2 ||
+      !(valid.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
+    s.end(false);
+    return Step::Skip;
+  }
+  s.locate(eyes, valid.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT);
+  return Step::Render;
+}
+
+void Vr::submit(int eye, unsigned framebuffer) {
+  Impl& s = *p_;
+  uint32_t index = 0;
+  XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+  if (XR_FAILED(xrAcquireSwapchainImage(s.chain[eye], &acquire, &index))) return;
+  XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+  wait.timeout = XR_INFINITE_DURATION;
+  if (XR_SUCCEEDED(xrWaitSwapchainImage(s.chain[eye], &wait)) && index < s.images[eye].size()) {
+    f.BindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+    f.BindFramebuffer(GL_DRAW_FRAMEBUFFER, s.framebuffer);
+    f.FramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s.images[eye][index].image, 0);
+    f.Disable(GL_FRAMEBUFFER_SRGB);
+    f.Disable(GL_SCISSOR_TEST);
+    f.BlitFramebuffer(0, 0, s.w, s.h, 0, 0, s.w, s.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    f.FramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+  }
+  XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+  xrReleaseSwapchainImage(s.chain[eye], &release);
+}
+
+void Vr::end_frame() { p_->end(true); }
+int Vr::width() const { return p_->w; }
+int Vr::height() const { return p_->h; }
+void Vr::recenter() { p_->recenter = true; }
+const std::string& Vr::description() const { return p_->description; }
+
+}  // namespace gl
+
+#else
+
+namespace gl {
+
+struct Vr::Impl { std::string description; };
+Vr::Vr() : p_(std::make_unique<Impl>()) {}
+Vr::~Vr() = default;
+std::string Vr::init() { return "this program was built without OpenXR"; }
+const std::string& Vr::description() const { return p_->description; }
+Vr::Step Vr::begin_frame(Eye*) { return Step::Idle; }
+void Vr::submit(int, unsigned) {}
+void Vr::end_frame() {}
+int Vr::width() const { return 0; }
+int Vr::height() const { return 0; }
+void Vr::recenter() {}
+
+}  // namespace gl
+
+#endif

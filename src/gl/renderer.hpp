@@ -20,6 +20,12 @@ struct Look {
   bool shadows = true;
 };
 
+// How things are arranged around the driver in a headset.
+struct Room {
+  float distance = 0.7f;  // of the cockpit, meters
+  bool level = false;     // the horizon stays level when the car tilts
+};
+
 class Renderer {
 public:
   // Needs a current OpenGL 3.3 core context, also for all other calls.
@@ -37,6 +43,16 @@ public:
   // The same as XRGB pixels.
   std::vector<uint32_t> picture(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot,
                                 Look look, int w, int h);
+
+  // For a headset: prepare() once per picture, then draw_eye() for each eye.
+  // It returns the framebuffer with the w x h picture, valid until the next.
+  void prepare(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot);
+  unsigned draw_eye(const Eye& eye, Look look, const Room& room, int w, int h);
+  // The middle of the last picture, to fill the window.
+  void mirror(int w, int h);
+  // The last picture as XRGB pixels.
+  std::vector<uint32_t> read() const;
+
   // Drawn over everything: premultiplied ARGB, or null for nothing.
   void set_menu(const uint32_t* pixels, int w, int h);
 
@@ -51,6 +67,9 @@ private:
   // Renders to resolved_ at w_ x h_.
   void render(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look, int w, int h);
 
+  void begin_picture(int w, int h);  // clears multisampled_
+  void resolve();                    // copies it to resolved_ and goes on there
+  void draw_panel(const Eye& eye, unsigned tex, float distance, float left, float right, float top, float bottom);
   void upload_world(const game::SceneCapture& capture);
   void upload_palette(const amiga::Machine& machine, const game::World& world);
   void upload_moving(const game::Snapshot& snapshot);
@@ -62,7 +81,7 @@ private:
   int samples_;
   int w_ = 0, h_ = 0;
   Target multisampled_, resolved_;
-  unsigned scene_program_ = 0, screen_program_ = 0, empty_vao_ = 0;
+  unsigned scene_program_ = 0, screen_program_ = 0, panel_program_ = 0, empty_vao_ = 0;
   Buffer world_, moving_, car_;
   Range sky_, ground_, banking_, markings_, solid_, lines_, trees_;       // in world_
   Range moving_solid_, smoke_;               // in moving_
@@ -73,6 +92,8 @@ private:
   uint32_t sky_color_ = 0;
   std::vector<uint32_t> crowd_palette_;
   bool menu_ = false;
+  bool in_scene_ = false;  // since prepare(): there is a 3D view
+  game::Camera camera_;
   std::vector<uint32_t> pixels_;
 };
 

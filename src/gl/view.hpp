@@ -39,4 +39,41 @@ inline View screen_view(const game::Camera& c) {
   return v;
 }
 
+// An eye of a headset, relative to the seat: x to the right, y up, z forward.
+struct Eye {
+  game::Vec3 right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, 1};
+  game::Vec3 at;  // meters
+  float left = -1, right_edge = 1, top = 1, bottom = -1;  // as in View
+};
+
+// An eye `side` meters from the middle of a head that is turned to the right,
+// up and clockwise (radians), 90 degrees wide. For tests.
+inline Eye turned_eye(float yaw, float pitch, float roll, float side) {
+  const float cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
+  const game::Vec3 right{cy, 0, -sy}, up{-sy * sp, cp, -cy * sp};
+  Eye e;
+  e.forward = {sy * cp, sp, cy * cp};
+  e.right = right * std::cos(roll) - up * std::sin(roll);
+  e.up = up * std::cos(roll) + right * std::sin(roll);
+  e.at = e.right * side;
+  return e;
+}
+
+// The seat is where the game's camera is. `level`: it does not tilt with the car.
+inline View eye_view(game::Camera c, const Eye& e, bool level) {
+  if (level) c.pitch = c.roll = 0;
+  View seat, v;
+  set_direction(seat, c);
+  auto turn = [&seat](game::Vec3 a) { return seat.right * a.x + seat.up * a.y + seat.forward * a.z; };
+  v.eye = c.at + turn(e.at) * game::UNITS_PER_METER;
+  v.right = turn(e.right);
+  v.up = turn(e.up);
+  v.forward = turn(e.forward);
+  v.left = e.left;
+  v.right_edge = e.right_edge;
+  v.top = e.top;
+  v.bottom = e.bottom;
+  return v;
+}
+
 }  // namespace gl

@@ -7,6 +7,7 @@
 #include "game/scene.hpp"
 #include "game/timeline.hpp"
 #include "gl/renderer.hpp"
+#include "gl/vr.hpp"
 #include "intro.hpp"
 #include "keymap.hpp"
 #include "menu.hpp"
@@ -37,7 +38,7 @@ struct Options {
   amiga::Machine::Config machine;
   std::string disk, script, wav, save_dir;
   int scale = 3, cpu_speed = 0;
-  bool fullscreen = false, headless = false, save = true, skip_intro = false;
+  bool fullscreen = false, headless = false, save = true, skip_intro = false, vr = false;
   int opengl = -1;  // -1: if there is a window
   int msaa = 8;
   long frames = -1;
@@ -58,6 +59,7 @@ void usage(FILE* out) {
           "  --fullscreen       start in full screen (toggle: F11 or Alt+Return)\n"
           "  --no-opengl        show only the original's picture\n"
           "  --opengl           use OpenGL also without a window\n"
+          "  --vr               play in a headset (OpenXR, see docs/vr.md)\n"
           "  --msaa N           antialiasing samples (1-16, default 8)\n"
           "  --save-dir DIR     where changes to the disk and savestates are kept\n"
           "                     (default: $XDG_DATA_HOME/indianapolis500)\n"
@@ -179,6 +181,7 @@ public:
     if (menu_tex_) SDL_DestroyTexture(menu_tex_);
     if (tex_) SDL_DestroyTexture(tex_);
     if (ren_) SDL_DestroyRenderer(ren_);
+    vr_.reset();
     gl_.reset();
     if (context_) SDL_GL_DeleteContext(context_);
     if (win_) SDL_DestroyWindow(win_);
@@ -192,6 +195,10 @@ public:
     }
     if (!opt_.wav.empty() && !wav_.open(opt_.wav)) {
       fprintf(stderr, "indy500: cannot write %s\n", opt_.wav.c_str());
+      return false;
+    }
+    if (opt_.vr && (opt_.headless || opt_.opengl == 0)) {
+      fprintf(stderr, "indy500: --vr needs a window and OpenGL\n");
       return false;
     }
     use_gl_ = opt_.opengl < 0 ? !opt_.headless : opt_.opengl != 0;
@@ -208,11 +215,13 @@ public:
       if (SDL_Init(SDL_INIT_VIDEO) != 0) return sdl_error("SDL_Init");
       return open_gl_window(SDL_WINDOW_HIDDEN);
     }
+    // With a headset the window often does not have the focus.
+    if (opt_.vr) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) return sdl_error("SDL_Init");
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
     const Uint32 flags = SDL_WINDOW_RESIZABLE | (opt_.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     if (use_gl_ && !open_gl_window(flags)) {
-      if (opt_.opengl > 0) return false;
+      if (opt_.opengl > 0 || opt_.vr) return false;
       fprintf(stderr, "indy500: continuing without OpenGL\n");
       scene_.reset();
       gl_.reset();
@@ -223,6 +232,15 @@ public:
       use_gl_ = false;
     }
     if (!use_gl_ && !open_window(flags)) return false;
+    if (opt_.vr) {
+      vr_ = std::make_unique<gl::Vr>();
+      if (const std::string error = vr_->init(); !error.empty()) {
+        fprintf(stderr, "indy500: --vr: %s\n", error.c_str());
+        return false;
+      }
+      printf("indy500: headset: %s\n", vr_->description().c_str());
+      fflush(stdout);
+    }
     SDL_AudioSpec want{};
     want.freq = AUDIO_RATE;
     want.format = AUDIO_S16SYS;
@@ -276,8 +294,10 @@ public:
       if (!opt_.headless) poll_events();
       if (quit_) break;
       if (menu_.open() && !opt_.headless) {  // the game waits
-        present();
-        SDL_Delay(10);
+        if (!vr_picture(0)) {
+          present();
+          SDL_Delay(10);
+        }
         next_frame_ = SDL_GetPerformanceCounter();
         continue;
       }
@@ -307,7 +327,7 @@ public:
       }
       if (scene_) scene_->update();
       m_.run_frame();
-      if (!opt_.headless && m_.frame_count() % 60 == 0) present();
+      if (!opt_.headless && m_.frame_count() % 60 == 0 && !vr_picture(0)) present();
     }
     skipping_ = false;
     m_.set_disk_speed(opt_.machine.disk_speed);
@@ -326,7 +346,7 @@ public:
       timeline_.advance(1 / m_.frames_per_second());
     }
     if (opt_.headless) return;
-    present();
+    if (!vr_) present();
     pace(audio, n);
   }
 
@@ -358,6 +378,48 @@ private:
       SDL_RenderCopy(ren_, menu_tex_, nullptr, nullptr);
     }
     SDL_RenderPresent(ren_);
+  }
+
+  // In the headset, with the middle of an eye's picture in the window. Waits
+  // until the headset wants a picture. False if it is not in use.
+  bool vr_picture(double ahead) {
+    if (!vr_) return false;
+    gl::Eye eyes[2];
+    switch (vr_->begin_frame(eyes)) {
+      case gl::Vr::Step::Idle: return false;
+      case gl::Vr::Step::Skip: return true;
+      case gl::Vr::Step::Render: break;
+    }
+    prepare_eyes(ahead);
+    for (int i = 1; i >= 0; --i) vr_->submit(i, gl_->draw_eye(eyes[i], look(), room(), vr_->width(), vr_->height()));
+    vr_->end_frame();
+    int w = 0, h = 0;
+    SDL_GL_GetDrawableSize(win_, &w, &h);
+    gl_->mirror(w, h);
+    SDL_GL_SwapWindow(win_);
+    return true;
+  }
+
+  void prepare_eyes(double ahead) {
+    gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
+    const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
+    gl_->prepare(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr);
+  }
+
+  gl::Room room() const { return {float(settings_.vr_distance) / 100, settings_.vr_level != 0}; }
+
+  // Both eyes of a headset that is turned by some degrees, side by side.
+  bool write_eyes(const std::string& path, float yaw, float pitch, float roll) {
+    constexpr int SIZE = 800;
+    prepare_eyes(0);
+    std::vector<uint32_t> both(size_t(2 * SIZE * SIZE));
+    for (int i = 0; i < 2; ++i) {
+      const gl::Eye eye = gl::turned_eye(yaw * game::PI / 180, pitch * game::PI / 180, roll * game::PI / 180, (float(i) - 0.5f) * 0.064f);
+      gl_->draw_eye(eye, look(), room(), SIZE, SIZE);
+      const std::vector<uint32_t> one = gl_->read();
+      for (int y = 0; y < SIZE; ++y) std::copy_n(&one[size_t(y * SIZE)], SIZE, &both[size_t((2 * y + i) * SIZE)]);
+    }
+    return write_ppm(path, both, 2 * SIZE, SIZE, 1);
   }
 
   gl::Look look() const { return {settings_.haze, settings_.shadows != 0}; }
@@ -420,6 +482,12 @@ private:
       page.items.push_back(choice("Motion", settings_.smooth, {{0, "15 pictures per second"}, {1, "smooth"}}));
       page.items.push_back(choice("Haze in the distance", settings_.haze, {{0, "off"}, {1, "light"}, {2, "strong"}}));
       page.items.push_back(choice("Shadows of cars", settings_.shadows, {{0, "off"}, {1, "on"}}));
+      if (vr_) {
+        page.items.push_back(choice("Headset: cockpit distance", settings_.vr_distance,
+                                    {{40, "40 cm"}, {50, "50 cm"}, {70, "70 cm"}, {100, "1 m"}, {150, "1.5 m"}, {200, "2 m"}}));
+        page.items.push_back(choice("Headset: horizon", settings_.vr_level, {{0, "tilts with the car"}, {1, "level"}}));
+        page.items.push_back({.text = "Headset: recenter (Ctrl+R)", .select = [this] { vr_->recenter(); }});
+      }
     } else {
       page.items.push_back({.text = "3D view", .value = [] { return std::string("original (no OpenGL)"); }});
     }
@@ -523,6 +591,7 @@ private:
     next_frame_ += Uint64(length * freq);
     Uint64 now = SDL_GetPerformanceCounter();
     if (now > next_frame_ + Uint64(freq * 0.1)) next_frame_ = now;  // too slow: do not catch up
+    if (vr_ && vr_pace(length)) return;
     const int pictures = gl_ && settings_.smooth && settings_.new_view && !timeline_.empty() ? pictures_per_frame() : 1;
     const Uint64 due = next_frame_;
     for (int i = 1; i <= pictures; ++i) {
@@ -532,6 +601,18 @@ private:
       if (wait > 0) SDL_Delay(Uint32(wait * 1000));
       if (i < pictures && wait > 0) present(length - left);  // none if it is late already
     }
+  }
+
+  // The headset has its own rate: as many pictures as fit until the next
+  // frame, none when late. False if it is not in use.
+  bool vr_pace(double length) {
+    const double freq = double(SDL_GetPerformanceFrequency());
+    for (Uint64 now; (now = SDL_GetPerformanceCounter()) < next_frame_;)
+      if (!vr_picture(std::clamp(length - double(next_frame_ - now) / freq, 0.0, length))) {
+        present();
+        return false;
+      }
+    return true;
   }
 
   void set_grab(bool on) {
@@ -555,6 +636,8 @@ private:
             toggle_fullscreen();
           } else if (down && gl_ && sc == SDL_SCANCODE_G && (e.key.keysym.mod & KMOD_ALT)) {
             settings_.new_view = !settings_.new_view;
+          } else if (down && vr_ && sc == SDL_SCANCODE_R && (e.key.keysym.mod & KMOD_CTRL)) {
+            vr_->recenter();
           } else if (sc == SDL_SCANCODE_F12) {
             if (down) toggle_menu();
           } else if (menu_.open()) {
@@ -611,6 +694,10 @@ private:
   void pad_button(SDL_GameControllerButton b, bool down) {
     if (b == SDL_CONTROLLER_BUTTON_START || b == SDL_CONTROLLER_BUTTON_GUIDE) {
       if (down) toggle_menu();
+      return;
+    }
+    if (vr_ && b == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+      if (down) vr_->recenter();
       return;
     }
     if (menu_.open()) {
@@ -739,6 +826,10 @@ private:
         const game::Snapshot now = timeline_.at(arg(1) == "smooth");
         if (!write_ppm(arg(0), gl_->picture(m_, *scene_, timeline_.empty() ? nullptr : &now, look(), w, h), w, h, 1))
           fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
+      } else if (e.cmd == "vrshot") {
+        if (!gl_) { bad_script(e); return; }
+        auto degrees = [&arg](size_t i) { return float(std::atof(arg(i).c_str())); };
+        if (!write_eyes(arg(0), degrees(1), degrees(2), degrees(3))) fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
       } else if (e.cmd == "pad") {
         auto value = [&arg](size_t i) { return float(std::atof(arg(i).c_str())); };
         controls_.set(value(0), value(1), value(2));
@@ -790,6 +881,7 @@ private:
   SDL_GLContext context_ = nullptr;
   std::unique_ptr<game::SceneCapture> scene_;
   std::unique_ptr<gl::Renderer> gl_;
+  std::unique_ptr<gl::Vr> vr_;
   game::Timeline timeline_;
   bool skipping_ = false;
   bool use_gl_ = false;
@@ -834,6 +926,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
     else if (a == "--scale") opt.scale = std::min(number(), 16);
     else if (a == "--skip-intro") opt.skip_intro = true;
     else if (a == "--fullscreen") opt.fullscreen = true;
+    else if (a == "--vr") opt.vr = true;
     else if (a == "--opengl") opt.opengl = 1;
     else if (a == "--no-opengl") opt.opengl = 0;
     else if (a == "--msaa") opt.msaa = std::min(number(), 16);

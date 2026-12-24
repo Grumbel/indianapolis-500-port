@@ -172,11 +172,45 @@ void main() {
   gl_Position = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
 })";
 
+// The same in front of a headset's eye.
+const char* const PANEL_VERTEX = R"(#version 330 core
+uniform vec3 eye, right, up, forward;
+uniform vec4 edges;   // tangents: left, right, bottom, top
+uniform vec4 panel;   // left, right, top, bottom, in meters
+uniform float distance;
+out vec2 uv;
+void main() {
+  uv = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+  vec3 a = vec3(mix(panel.xz, panel.yw, uv), distance) - eye;
+  vec3 p = vec3(dot(a, right), dot(a, up), dot(a, forward));
+  vec2 t = vec2(2.0 * p.x - (edges.x + edges.y) * p.z, 2.0 * p.y - (edges.z + edges.w) * p.z) / vec2(edges.y - edges.x, edges.w - edges.z);
+  gl_Position = vec4(t, 0.0, p.z);
+})";
+
 const char* const SCREEN_FRAGMENT = R"(#version 330 core
 in vec2 uv;
 uniform sampler2D screen;
 out vec4 color;
 void main() { color = texture(screen, uv); })";
+
+// Sharp pixels whose edges are as soft as a pixel of the output, so that they
+// do not flicker when the head moves. Writes premultiplied colors.
+const char* const PANEL_FRAGMENT = R"(#version 330 core
+in vec2 uv;
+uniform sampler2D screen;
+uniform bool premultiplied;
+out vec4 color;
+vec4 texel(ivec2 p) {
+  vec4 c = texelFetch(screen, clamp(p, ivec2(0), textureSize(screen, 0) - 1), 0);
+  return premultiplied ? c : vec4(c.rgb * c.a, c.a);
+}
+void main() {
+  vec2 at = uv * vec2(textureSize(screen, 0)), width = clamp(fwidth(at), 1e-4, 1.0);
+  vec2 corner = floor(at + 0.5);
+  vec2 f = clamp((at - corner) / width + 0.5, 0.0, 1.0);
+  ivec2 p = ivec2(corner);
+  color = mix(mix(texel(p - 1), texel(p + ivec2(0, -1)), f.x), mix(texel(p + ivec2(-1, 0)), texel(p), f.x), f.y);
+})";
 
 unsigned texture(GLenum kind = GL_TEXTURE_2D) {
   unsigned t = 0;
@@ -225,12 +259,15 @@ Renderer::Renderer(int samples) : samples_(samples) {
 
   scene_program_ = program(SCENE_VERTEX, SCENE_FRAGMENT);
   screen_program_ = program(SCREEN_VERTEX, SCREEN_FRAGMENT);
+  panel_program_ = program(PANEL_VERTEX, PANEL_FRAGMENT);
   if (!ok()) return;
   f.UseProgram(scene_program_);
   f.Uniform1i(f.GetUniformLocation(scene_program_, "palette"), 1);
   f.Uniform1i(f.GetUniformLocation(scene_program_, "crowd"), 2);
   f.UseProgram(screen_program_);
   f.Uniform1i(f.GetUniformLocation(screen_program_, "screen"), 0);
+  f.UseProgram(panel_program_);
+  f.Uniform1i(f.GetUniformLocation(panel_program_, "screen"), 0);
 
   screen_tex_ = texture();
   palette_tex_ = texture();
@@ -278,6 +315,7 @@ Renderer::~Renderer() {
   resize(0, 0);
   f.DeleteProgram(scene_program_);
   f.DeleteProgram(screen_program_);
+  f.DeleteProgram(panel_program_);
   const unsigned textures[] = {screen_tex_, palette_tex_, crowd_tex_, menu_tex_};
   const unsigned vaos[] = {empty_vao_, world_.vao, moving_.vao, car_.vao}, vbos[] = {world_.vbo, moving_.vbo, car_.vbo};
   f.DeleteTextures(4, textures);
@@ -451,14 +489,8 @@ const game::Scene* displayed_scene(const amiga::Machine& machine, const game::Sc
 
 // ---- picture --------------------------------------------------------------
 
-void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
-                      int w, int h) {
+void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot) {
   using namespace game;
-  resize(w, h);
-  f.Viewport(0, 0, w, h);
-  f.Disable(GL_SCISSOR_TEST);
-  f.Disable(GL_BLEND);
-
   const Scene* scene = snapshot && capture.world() ? displayed_scene(machine, capture) : nullptr;
   const auto& lines = machine.lines();
   pixels_ = machine.framebuffer();
@@ -474,15 +506,41 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
   f.ActiveTexture(GL_TEXTURE0);
   f.BindTexture(GL_TEXTURE_2D, screen_tex_);
   f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, amiga::FB_W, amiga::FB_H, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels_.data());
+  in_scene_ = scene != nullptr;
+  if (!scene) return;
+  camera_ = snapshot->camera;
+  upload_world(capture);
+  upload_palette(machine, *capture.world());
+  upload_moving(*snapshot);
+}
 
+void Renderer::begin_picture(int w, int h) {
+  resize(w, h);
+  f.Viewport(0, 0, w, h);
+  f.Disable(GL_SCISSOR_TEST);
+  f.Disable(GL_BLEND);
   f.BindFramebuffer(GL_FRAMEBUFFER, multisampled_.fbo);
   f.ClearColor(0, 0, 0, 1);
   f.ClearDepth(0);
   f.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-  if (scene) {
-    upload_world(capture);
-    upload_palette(machine, *capture.world());
-    upload_moving(*snapshot);
+}
+
+void Renderer::resolve() {
+  f.BindFramebuffer(GL_READ_FRAMEBUFFER, multisampled_.fbo);
+  f.BindFramebuffer(GL_DRAW_FRAMEBUFFER, resolved_.fbo);
+  f.BlitFramebuffer(0, 0, w_, h_, 0, 0, w_, h_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  f.BindFramebuffer(GL_FRAMEBUFFER, resolved_.fbo);
+  f.Enable(GL_BLEND);
+  f.BindVertexArray(empty_vao_);
+  f.ActiveTexture(GL_TEXTURE0);
+}
+
+void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
+                      int w, int h) {
+  using namespace game;
+  prepare(machine, capture, snapshot);
+  begin_picture(w, h);
+  if (in_scene_) {
     // OpenGL counts from the bottom; round outwards, the screen covers the rest.
     const int bottom = h * (amiga::FB_H - VIEW_TOP - VIEW_H) / amiga::FB_H;
     const int top = (h * (amiga::FB_H - VIEW_TOP) + amiga::FB_H - 1) / amiga::FB_H;
@@ -490,27 +548,73 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
     f.Scissor(0, bottom, w, top - bottom);
     f.UseProgram(scene_program_);
     f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), float(amiga::FB_H) / float(h), float(amiga::FB_H));
-    draw_scene(screen_view(snapshot->camera), look, w);
+    draw_scene(screen_view(camera_), look, w);
     f.Disable(GL_SCISSOR_TEST);
   }
-  f.BindFramebuffer(GL_READ_FRAMEBUFFER, multisampled_.fbo);
-  f.BindFramebuffer(GL_DRAW_FRAMEBUFFER, resolved_.fbo);
-  f.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-
-  f.BindFramebuffer(GL_FRAMEBUFFER, resolved_.fbo);
-  f.Enable(GL_BLEND);
+  resolve();
   f.UseProgram(screen_program_);
-  f.BindVertexArray(empty_vao_);
-  f.ActiveTexture(GL_TEXTURE0);
   f.BindTexture(GL_TEXTURE_2D, screen_tex_);
   f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   if (menu_) {
     f.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    f.ActiveTexture(GL_TEXTURE0);
     f.BindTexture(GL_TEXTURE_2D, menu_tex_);
     f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     f.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   }
+}
+
+// ---- headset --------------------------------------------------------------
+
+unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, int h) {
+  begin_picture(w, h);
+  if (in_scene_) {
+    f.UseProgram(scene_program_);
+    f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), 0, float(game::VIEW_TOP + game::VIEW_H / 2));
+    draw_scene(eye_view(camera_, eye, room.level), look, w);
+  }
+  resolve();
+  // In the 3D view the screen's pixels are where the original has them: the
+  // cockpit fits the road. Menus are seen from further away.
+  const View screen = screen_view({});
+  f.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  if (in_scene_) {
+    const float d = room.distance;
+    draw_panel(eye, screen_tex_, d, screen.left * d, screen.right_edge * d, screen.top * d, screen.bottom * d);
+  } else {
+    draw_panel(eye, screen_tex_, 2, -1.2f, 1.2f, 0.9f, -0.9f);
+  }
+  if (menu_) {
+    const float d = room.distance * 0.9f;
+    draw_panel(eye, menu_tex_, d, -0.6f * d, 0.6f * d, 0.45f * d, -0.45f * d);
+  }
+  f.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  return resolved_.fbo;
+}
+
+void Renderer::draw_panel(const Eye& e, unsigned tex, float distance, float left, float right, float top, float bottom) {
+  f.UseProgram(panel_program_);
+  auto at = [this](const char* name) { return f.GetUniformLocation(panel_program_, name); };
+  auto vec = [&at](const char* name, game::Vec3 a) { f.Uniform3f(at(name), a.x, a.y, a.z); };
+  vec("eye", e.at);
+  vec("right", e.right);
+  vec("up", e.up);
+  vec("forward", e.forward);
+  f.Uniform4f(at("edges"), e.left, e.right_edge, e.bottom, e.top);
+  f.Uniform4f(at("panel"), left, right, top, bottom);
+  f.Uniform1f(at("distance"), distance);
+  f.Uniform1i(at("premultiplied"), tex == menu_tex_);
+  f.BindTexture(GL_TEXTURE_2D, tex);
+  f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+void Renderer::mirror(int w, int h) {
+  if (w < 1 || h < 1) return;
+  const float scale = std::max(float(w) / float(w_), float(h) / float(h_));
+  const int pw = std::min(w_, int(float(w) / scale)), ph = std::min(h_, int(float(h) / scale));
+  const int x = (w_ - pw) / 2, y = (h_ - ph) / 2;
+  f.BindFramebuffer(GL_READ_FRAMEBUFFER, resolved_.fbo);
+  f.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+  f.BlitFramebuffer(x, y, x + pw, y + ph, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 }
 
 void Renderer::set_menu(const uint32_t* pixels, int w, int h) {
@@ -537,6 +641,11 @@ void Renderer::draw(const amiga::Machine& machine, const game::SceneCapture& cap
 std::vector<uint32_t> Renderer::picture(const amiga::Machine& machine, const game::SceneCapture& capture,
                                         const game::Snapshot* snapshot, Look look, int w, int h) {
   render(machine, capture, snapshot, look, w, h);
+  return read();
+}
+
+std::vector<uint32_t> Renderer::read() const {
+  const int w = w_, h = h_;
   std::vector<uint32_t> flipped(size_t(w) * size_t(h)), out(flipped.size());
   f.BindFramebuffer(GL_FRAMEBUFFER, resolved_.fbo);
   f.ReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, flipped.data());

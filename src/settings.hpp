@@ -18,6 +18,8 @@ struct Settings {
   int cpu_speed = 8;
   int swap_triggers = 0;  // 0: left = throttle, right = brake
   int steering = 100;     // percent
+  int vr_distance = 70;   // of the cockpit, centimeters
+  int vr_level = 0;       // 1: the horizon does not tilt with the car
 
   // Calls f(key, value, least, most) for each.
   template <class F> void each(F f) {
@@ -28,6 +30,8 @@ struct Settings {
     f("cpu_speed", cpu_speed, 1, 16);
     f("swap_triggers", swap_triggers, 0, 1);
     f("steering", steering, 40, 200);
+    f("vr_distance", vr_distance, 40, 200);
+    f("vr_level", vr_level, 0, 1);
   }
 
   void load(const std::filesystem::path& path) {

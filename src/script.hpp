@@ -6,6 +6,8 @@
 //   key <SDL scancode name, "_" for space> [down|up|tap]
 //   joy <subset of udlrf, or ->   mouse <dx> <dy>   lmb|rmb <0|1>
 //   shot <file.ppm>   glshot <file.ppm> [smooth] (with OpenGL)   quit
+//   vrshot <file.ppm> [yaw pitch roll] (degrees: right, up, clockwise; both
+//     eyes of a headset side by side, with OpenGL)
 //   save <file>   load <file> (savestates)
 //   pad <steer -1..1> <throttle 0..1> <brake 0..1> (kept until changed)
 //   menu toggle|<key name> (the port's menu; headless, the game goes on)
