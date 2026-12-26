@@ -162,13 +162,18 @@ uniform float sun;              // its strength, relative to the light from ever
 uniform vec3 right, up, forward;
 out vec4 color;
 
+// Transparent texels still contain the original road. Premultiply before
+// filtering so none of it bleeds through the edge of the instrument panel.
+vec4 texel(ivec2 p) {
+  vec4 c = texelFetch(screen, clamp(p, ivec2(0), textureSize(screen, 0) - 1), 0);
+  return vec4(c.rgb * c.a, c.a);
+}
+
 // Sharp pixels with soft edges, see PANEL_FRAGMENT.
 vec4 pixels(vec2 at, vec2 width) {
   vec2 corner = floor(at + 0.5), f = clamp((at - corner) / width + 0.5, 0.0, 1.0);
-  ivec2 p = ivec2(corner), last = textureSize(screen, 0) - 1;
-  vec4 a = texelFetch(screen, clamp(p - 1, ivec2(0), last), 0), b = texelFetch(screen, clamp(p + ivec2(0, -1), ivec2(0), last), 0);
-  vec4 c = texelFetch(screen, clamp(p + ivec2(-1, 0), ivec2(0), last), 0), d = texelFetch(screen, clamp(p, ivec2(0), last), 0);
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  ivec2 p = ivec2(corner);
+  return mix(mix(texel(p - 1), texel(p + ivec2(0, -1)), f.x), mix(texel(p + ivec2(-1, 0)), texel(p), f.x), f.y);
 }
 
 void main() {
@@ -183,7 +188,7 @@ void main() {
       p = vec4(texture(mirrors, vec2(x, (165.0 - v_uv.y) / 15.0)).rgb, 1.0);
     }
     if (p.a < 0.5) discard;
-    color = vec4(p.rgb, 1.0);
+    color = vec4(p.rgb / p.a, 1.0);
     return;
   }
   int row = clamp(int(rows.y - gl_FragCoord.y * rows.x), 24, 147);  // the 3D view's, also around it

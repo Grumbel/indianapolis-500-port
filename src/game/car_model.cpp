@@ -155,7 +155,7 @@ OwnCar own_car() {
     b.face({nose, cowl, shoulder}, MAIN);
     b.face({nose, shoulder, belly}, MAIN);
     b.face({nose, cowl, other(cowl)}, MAIN);
-    b.face({cowl, lip, other(lip), other(cowl)}, MAIN);
+    if (s > 0) b.face({cowl, lip, other(lip), other(cowl)}, MAIN);
     b.face({cowl, lip, bend}, MAIN);
     b.face({cowl, bend, rim_front, shoulder}, MAIN);
     b.face({rim_front, rim, shoulder}, MAIN);
@@ -176,11 +176,16 @@ OwnCar own_car() {
     const Vec3 floor_front{19.2f, s * 6, 1.5f}, floor{10, s * 5.5f, 1.5f}, floor_rear{2.5f, s * 4, 3};
     b.face({rim_front, rim, floor, floor_front}, GRAY, 170);
     b.face({rim, rim_rear, floor_rear, floor}, GRAY, 170);
-    b.face({floor_front, floor, other(floor), other(floor_front)}, GRAY, 90);
+    if (s > 0) b.face({floor_front, floor, other(floor), other(floor_front)}, GRAY, 90);
     b.face({floor, floor_rear, other(floor_rear), other(floor)}, GRAY, 130);
     b.face({rim_rear, floor_rear, other(floor_rear), other(rim_rear)}, GRAY, 130);
     b.face({top_front, rim_rear, other(rim_rear), other(top_front)}, GRAY);
-    b.face({{19.1f, s * 9.2f, 9}, {19.1f, s * 6, 1.5f}, {19.1f, -s * 6, 1.5f}, {19.1f, -s * 9.2f, 9}}, BLACK);
+    // Close the front wall against the cowl. The top of the instrument
+    // texture is partly transparent, so the body color shows through.
+    if (s > 0) {
+      b.face({rim_front, bend, lip, other(lip), other(bend), other(rim_front)}, MAIN);
+      b.face({rim_front, floor_front, other(floor_front), other(rim_front)}, BLACK);
+    }
 
     const Vec3 wing_front{-29.4f, s * 10.9f, 16.4f}, wing_rear{-43.7f, s * 11, 15.4f}, wing_low{-43.7f, s * 11, 11.2f};
     b.face({wing_front, wing_rear, other(wing_rear), other(wing_front)}, SECOND);
