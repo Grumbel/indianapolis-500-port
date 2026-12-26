@@ -90,6 +90,7 @@ private:
   bool find_code();
   void detach();
   void begin_scene();
+  void watch_buffers();
   void enter_drawing();
   void read_cars(Snapshot& s) const;
   Effect::Point point(uint16_t offset) const;

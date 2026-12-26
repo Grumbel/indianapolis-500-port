@@ -160,7 +160,10 @@ The emulated game is left alone, it draws its own picture as before.
   flying parts are added when the handlers for moving points are called.
 - It also follows all writes to the screen buffers. The blitter tells which bits
   of a word do not depend on the previous contents. Those written outside of
-  the handlers are cockpit, text or menus and stay on top.
+  the handlers are cockpit, text or menus and stay on top. The Escape menu
+  copies the whole picture between buffers at `$971d8`. At its return the
+  snapshot and overlay mask follow the copy, keeping the view still while
+  the game swaps buffers.
 - `game::Timeline` moves between the snapshots. The simulation makes 15 steps
   per second, which also limits the original's pictures; the scene is shown
   1.3 steps (about 90 ms) late, so that there is a next one to move towards.

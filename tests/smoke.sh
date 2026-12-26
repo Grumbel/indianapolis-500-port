@@ -45,9 +45,13 @@ for shot in question menu race1 race2; do
 done
 (
   cd "$out/opengl"
-  printf '10 load race.state\n309 ram loaded.ram\n310 shot loaded.ppm\n311 quit\n' > load.txt
-  timeout 60 "$indy500" --headless --no-save --script load.txt "$disk"
+  # The Escape menu flips between two copies of the same view every two
+  # frames. Both must show the same track outside the menu, too.
+  printf '10 load race.state\n309 ram loaded.ram\n310 shot loaded.ppm\n310 key Escape\n' > load.txt
+  printf '370 glshot pause1.ppm 800x450 smooth\n372 glshot pause2.ppm 800x450 smooth\n373 quit\n' >> load.txt
+  timeout 60 "$indy500" --headless --opengl --no-save --script load.txt "$disk"
   cmp race.ram loaded.ram
   cmp race2.ppm loaded.ppm
+  cmp pause1.ppm pause2.ppm
 )
 echo "PASS: screenshots in $out"

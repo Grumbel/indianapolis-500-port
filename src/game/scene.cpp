@@ -14,6 +14,7 @@ namespace {
 // Routines, see game/locate.hpp. The first word of each is checked.
 enum : uint32_t {
   VIEW_SETUP      = 0x9334C,  // camera position and angles in d0-d5
+  SCREEN_COPIED   = 0x971FC,  // return from the full-screen copy at $971d8
   BACKGROUND      = 0x94CC6,
   POLYLINES_TRACK = 0x9CAA6,
   POLYLINES_WORLD = 0x9CBD4,
@@ -31,7 +32,8 @@ enum : uint32_t {
 };
 struct Hook { uint32_t addr; uint16_t opcode; };
 constexpr Hook HOOKS[] = {
-    {VIEW_SETUP, 0x33C0}, {BACKGROUND, 0xD040}, {POLYLINES_TRACK, 0x7000}, {POLYLINES_WORLD, 0x7000},
+    {VIEW_SETUP, 0x33C0}, {SCREEN_COPIED, 0x4E75}, {BACKGROUND, 0xD040},
+    {POLYLINES_TRACK, 0x7000}, {POLYLINES_WORLD, 0x7000},
     {POLYLINES_DIR, 0x7000}, {TRACK_LINES, 0x6000}, {SEGMENTS, 0x4EB9},
     {QUADS, 0x7000}, {POLYGONS_TRACK, 0x7000}, {POLYGONS_WORLD, 0x7000}, {POLYGONS_DIR, 0x7000},
     {POLYGONS_CROWD, 0x7000}, {POLYGONS_DITHER, 0x7000}, {CIRCLE, 0x7000}, {CAR, 0x48E7},
@@ -130,7 +132,10 @@ void SceneCapture::begin_scene() {
   for (uint32_t i = 0; i < 2; ++i) s->color[i] = m_.read8(operand(REF_CARS) + CAR_COLORS + i) & 15;
   read_cars(*s);
   current_->snapshot = std::move(s);
+  watch_buffers();
+}
 
+void SceneCapture::watch_buffers() {
   uint32_t lo = ~0u, hi = 0;
   for (const Scene& each : scenes_)
     if (each.snapshot) { lo = std::min(lo, each.buffer); hi = std::max(hi, each.buffer + BUFFER_BYTES); }
@@ -198,6 +203,20 @@ void SceneCapture::execute(amiga::Machine&, uint32_t pc) {
   if (drawing_ && pc == return_pc_ && c.a[7] == return_sp_) drawing_ = false;
   const uint32_t at = pc - delta_;
   if (at == VIEW_SETUP) { begin_scene(); return; }
+  if (at == SCREEN_COPIED) {
+    // The game's menu flips buffers without drawing a new scene. A0 and
+    // A1 now point just past the source and destination of the copy.
+    const uint32_t from = (c.a[0] - BUFFER_BYTES) & 0xFFFFFF;
+    const uint32_t to = (c.a[1] - BUFFER_BYTES) & 0xFFFFFF;
+    if (from == to || to + BUFFER_BYTES > m_.ram_size) return;
+    if (const Scene* source = scene(from)) {
+      Scene& dest = source == &scenes_[0] ? scenes_[1] : scenes_[0];
+      dest = *source;
+      dest.buffer = to;
+      watch_buffers();
+    }
+    return;
+  }
   if (!current_ || drawing_) return;  // drawing: a routine that uses another one
   if (std::none_of(std::begin(HOOKS), std::end(HOOKS), [at](const Hook& h) { return h.addr == at; })) return;
   enter_drawing();
