@@ -13,7 +13,7 @@ namespace {
 
 // Model coordinates: x forward, y right, z up from the ground, in world units
 // (2 inches). Colors 16 and 17 stand for the team's.
-constexpr uint8_t BLACK = 0, GRAY = 8, WHITE = 15, MAIN = 16, SECOND = 17;
+constexpr uint8_t BLACK = 0, GRAY = 8, SKY = 11, WHITE = 15, MAIN = 16, SECOND = 17;
 
 struct Wheel { float x, inner, outer, radius, hub; };
 constexpr Wheel WHEELS[] = {{25.6f, 13.8f, 19.3f, 6.1f, 0.72f}, {-28.8f, 11.9f, 19.4f, 6.6f, 0.65f}};
@@ -27,6 +27,64 @@ public:
     s.color = color;
     s.shade = shade;
     mesh.polygon(points, s);
+  }
+
+  static constexpr float CONSOLE_TOP = 6.4f;
+
+  // The levers beside the instruments in the original picture. A metal
+  // shaft in a slot, with a faceted knob and a light catching its top.
+  void lever(float y, float height, uint8_t color) {
+    constexpr float X = 14.65f;
+    // Raised surround for the slot.
+    auto slot = [y](float width, float z) {
+      return std::array<Vec3, 4>{Vec3{13.4f, y - width, z}, {15, y - width, z},
+                                 {15, y + width, z}, {13.4f, y + width, z}};
+    };
+    const auto base = slot(0.23f, CONSOLE_TOP), top = slot(0.16f, CONSOLE_TOP + 0.08f);
+    for (size_t i = 0; i < 4; ++i) face({base[i], base[(i + 1) % 4], top[(i + 1) % 4], top[i]}, WHITE, 140);
+    face({top[0], top[1], top[2], top[3]}, BLACK);
+
+    auto ring = [y](float z, float r) {
+      std::array<Vec3, 6> p;
+      for (size_t i = 0; i < p.size(); ++i) {
+        const float a = float(i) * PI / 3;
+        p[i] = {X + r * std::cos(a), y + r * std::sin(a), z};
+      }
+      return p;
+    };
+    auto lower = ring(top[0].z, 0.12f);
+    auto band = [&](float z, float r, uint8_t paint, uint8_t shade) {
+      const auto upper = ring(z, r);
+      for (size_t i = 0; i < lower.size(); ++i) {
+        const size_t j = (i + 1) % lower.size();
+        face({lower[i], lower[j], upper[j], upper[i]}, paint, shade);
+      }
+      lower = upper;
+    };
+    band(height - 0.39f, 0.1f, WHITE, 175);
+    band(height - 0.15f, 0.245f, color, 150);
+    band(height + 0.15f, 0.245f, color, 255);
+    band(height + 0.25f, 0.14f, color, 255);
+    face({lower[0], lower[1], lower[2], lower[3], lower[4], lower[5]}, WHITE);
+  }
+
+  void console(float s) {
+    // A small console on either side, with the original's two blue
+    // handles on the left and a single silver one on the right.
+    const Vec3 rear{12.7f, s * 5.85f, CONSOLE_TOP}, front{15.3f, s * 6.2f, CONSOLE_TOP};
+    const Vec3 rear_outer{12.7f, s * 7.5f, CONSOLE_TOP}, front_outer{15.3f, s * 8.2f, CONSOLE_TOP};
+    const Vec3 down{0, 0, 2.1f};
+    face({rear, front, front_outer, rear_outer}, GRAY);
+    face({rear, front, front - down, rear - down}, GRAY, 115);
+    face({rear, rear_outer, rear_outer - down, rear - down}, BLACK);
+    face({front, front_outer, front_outer - down, front - down}, BLACK);
+    face({rear - down, front - down, front_outer - down, rear_outer - down}, BLACK);
+    if (s < 0) {
+      lever(-7.28f, 9.25f, SKY);
+      lever(-6.48f, 9.55f, SKY);
+    } else {
+      lever(6.8f, 9.25f, WHITE);
+    }
   }
 
   // The original's are cylinders with 12 or so corners and a white disc. These
@@ -137,15 +195,15 @@ OwnCar own_car() {
   // The outline of the instrument panel in the original's picture. Its
   // proportions fit the car: put where the cockpit ends, it is as wide as that.
   constexpr float DEPTH = 12;
-  const std::vector<std::array<float, 2>> outline = {{160, 199}, {47, 199}, {41, 152}, {46, 148}, {60, 145}, {80, 139}, {110, 133.5f}, {140, 131},
-                                                     {180, 131}, {210, 133.5f}, {240, 139}, {260, 145}, {274, 148}, {279, 152}, {273, 199}};
+  const std::vector<std::array<float, 2>> outline = {{160, 200}, {47, 200}, {41, 152}, {46, 148}, {60, 145}, {80, 139}, {110, 133.5f}, {140, 131},
+                                                     {180, 131}, {210, 133.5f}, {240, 139}, {260, 145}, {274, 148}, {279, 152}, {273, 200}};
   std::vector<Vec3> panel;
   for (auto [x, y] : outline)
     panel.push_back({DRIVER.x + DEPTH, (x - 160) / 160 * DEPTH, DRIVER.z + (float(24) + 62.5f - y) * 0.0075f * DEPTH});
   textured(b, panel, outline, Surface::Screen);
 
   for (float s : {-1.0f, 1.0f}) {
-    const Vec3 nose{44.1f, 0, 0.5f}, cowl{22.8f, s * 2.6f, 11.4f}, belly{17.3f, s * 9, 0.6f}, shoulder{18.4f, s * 9.7f, 6.3f};
+    const Vec3 nose{44.1f, 0, 0.5f}, cowl{22.8f, s * 2.6f, 11.4f}, belly{19.4f, s * 9, 0.6f}, shoulder{19.4f, s * 9.7f, 6.3f};
     const Vec3 lip{19.2f, s * 3.5f, 11.2f}, bend{19.2f, s * 6.5f, 10.4f}, rim_front{19.2f, s * 9.3f, 9.1f}, rim{10, s * 7, 10}, rim_rear{1, s * 4.5f, 12.5f};
     const Vec3 top_front{0.5f, s * 1.6f, 17.1f}, top_rear{-12.7f, s * 0.2f, 15.9f}, tail{-37.5f, 0, 5}, hip{-22.2f, s * 6.4f, 8.4f};
     const Vec3 pod_front{17.1f, s * 16, 6.3f}, pod_front_low{18, s * 15.6f, 0};
@@ -172,10 +230,17 @@ OwnCar own_car() {
     b.face({pod_rear, pod_rear_low, tail}, GRAY);
     b.face({pod_rear, tail, hip}, GRAY);
 
-    // Inside: walls, floor, the seat's back and a headrest.
+    // Keep the walls outside the panel down to its bottom corners. Only
+    // below the instruments does the footwell narrow towards the floor.
+    const Vec3 trim_front{19.2f, s * 9.15f, 8.7f}, trim{10, s * 6.7f, 9.6f};
+    const Vec3 sill_front{19.2f, s * 8.95f, 4.35f}, sill{10, s * 6.6f, 4.35f};
     const Vec3 floor_front{19.2f, s * 6, 1.5f}, floor{10, s * 5.5f, 1.5f}, floor_rear{2.5f, s * 4, 3};
-    b.face({rim_front, rim, floor, floor_front}, GRAY, 170);
-    b.face({rim, rim_rear, floor_rear, floor}, GRAY, 170);
+    b.face({rim_front, rim, trim, trim_front}, MAIN);
+    b.face({rim, rim_rear, trim}, MAIN);
+    b.face({trim_front, trim, sill, sill_front}, GRAY, 150);
+    b.face({sill_front, sill, floor, floor_front}, GRAY, 100);
+    b.face({trim, rim_rear, floor_rear, sill}, GRAY, 150);
+    b.face({sill, floor_rear, floor}, GRAY, 100);
     if (s > 0) b.face({floor_front, floor, other(floor), other(floor_front)}, GRAY, 90);
     b.face({floor, floor_rear, other(floor_rear), other(floor)}, GRAY, 130);
     b.face({rim_rear, floor_rear, other(floor_rear), other(rim_rear)}, GRAY, 130);
@@ -184,8 +249,11 @@ OwnCar own_car() {
     // texture is partly transparent, so the body color shows through.
     if (s > 0) {
       b.face({rim_front, bend, lip, other(lip), other(bend), other(rim_front)}, MAIN);
-      b.face({rim_front, floor_front, other(floor_front), other(rim_front)}, BLACK);
+      b.face({rim_front, trim_front, other(trim_front), other(rim_front)}, BLACK);
+      b.face({trim_front, sill_front, floor_front, other(floor_front), other(sill_front), other(trim_front)}, BLACK);
     }
+
+    b.console(s);
 
     const Vec3 wing_front{-29.4f, s * 10.9f, 16.4f}, wing_rear{-43.7f, s * 11, 15.4f}, wing_low{-43.7f, s * 11, 11.2f};
     b.face({wing_front, wing_rear, other(wing_rear), other(wing_front)}, SECOND);
