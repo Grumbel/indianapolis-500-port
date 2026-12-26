@@ -515,7 +515,7 @@ void Renderer::upload_moving(const game::Snapshot& snapshot) {
   f.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(all.size() * sizeof(game::Vertex)), all.data(), GL_STREAM_DRAW);
 }
 
-void Renderer::draw_scene(const View& v, Look look, int width) {
+void Renderer::draw_scene(const View& v, Look look, int width, const View* seat) {
   f.UseProgram(scene_program_);
   auto at = [this](const char* name) { return f.GetUniformLocation(scene_program_, name); };
   auto vec = [&at](const char* name, game::Vec3 a) { f.Uniform3f(at(name), a.x, a.y, a.z); };
@@ -565,7 +565,7 @@ void Renderer::draw_scene(const View& v, Look look, int width) {
     f.BindVertexArray(car_.vao);
     f.Uniform1i(in_shadow, 1);
     for (const game::Car& c : cars_) draw_car(game::shadow(game::place(c)));
-    for (const game::Placement& p : own_shadow_) draw_car(game::shadow(p));
+    if (seat) draw_car(game::shadow(own_place(*seat)));
     f.Uniform1i(in_shadow, 0);
   }
   f.BindVertexArray(moving_.vao);
@@ -693,7 +693,6 @@ void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& 
   camera_ = snapshot->camera;
   steering_ = snapshot->steering;
   std::copy_n(snapshot->color, 2, own_color_);
-  own_shadow_.clear();
   upload_world(capture);
   upload_palette(machine, *capture.world());
   upload_moving(*snapshot);
@@ -754,7 +753,7 @@ void Renderer::draw_mirror(const View& view, Look look, int x, int y, int w, int
   f.Enable(GL_SCISSOR_TEST);
   f.Scissor(x, y, w, h);
   f.Clear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-  draw_scene(view, look, w);
+  draw_scene(view, look, w, seat);
   if (seat) draw_own_car(*seat, look, true);
   f.Disable(GL_SCISSOR_TEST);
 }
@@ -802,8 +801,6 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
   view.top = screen.top;
   view.bottom = screen.bottom;
   const bool sides = cockpit_beside_ && !in_car && sx < bx;  // next to the picture of the cockpit
-  own_shadow_.clear();
-  if (in_car) own_shadow_.push_back(own_place(seat));
   if (in_car) prepare_mirrors(view, seat, look, window.real_mirrors);
 
   begin_picture(w, h);
@@ -814,7 +811,7 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
     f.UseProgram(scene_program_);
     const float lines = float(amiga::FB_H) / float(bh);
     f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), lines, float(amiga::FB_H) + float(by) * lines);
-    draw_scene(view, look, sw);
+    draw_scene(view, look, sw, in_car ? &seat : nullptr);
     if (in_car) draw_own_car(seat, look, window.real_mirrors);
     f.Disable(GL_SCISSOR_TEST);
   }
@@ -883,7 +880,8 @@ void Renderer::prepare_mirrors(const View& view, const View& seat, Look look, bo
   if (!in_mirrors_) return;
   if (real) {
     const game::Placement body = own_place(seat);
-    draw_mirrors({reflection(view.eye, mirror_place(body, 0, true)), reflection(view.eye, mirror_place(body, 1, true))}, look, &seat);
+    draw_mirrors({reflection(view.eye, mirror_place(body, 0, true)), reflection(view.eye, mirror_place(body, 1, true))},
+                 look, look.mirror_car ? &seat : nullptr);
     mirrors_ready_ = false;
   } else if (!mirrors_ready_) {
     draw_mirrors({mirror_view(camera_, false), mirror_view(camera_, true)}, look);
@@ -894,15 +892,12 @@ void Renderer::prepare_mirrors(const View& view, const View& seat, Look look, bo
 unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, int h) {
   const bool in_car = in_car_ && room.car, stereo = in_mirrors_ && in_car && room.stereo_mirrors;
   const View seat = eye_view(camera_, Eye{}, room.level), view = eye_view(camera_, eye, room.level);
-  own_shadow_.clear();
-  if (stereo) own_shadow_.push_back(own_place(seat));
   prepare_mirrors(view, seat, look, stereo);
   begin_picture(w, h);
   if (in_scene_) {
-    if (in_car && own_shadow_.empty()) own_shadow_.push_back(own_place(seat));
     f.UseProgram(scene_program_);
     f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), 0, float(game::VIEW_TOP + game::VIEW_H / 2));
-    draw_scene(view, look, w);
+    draw_scene(view, look, w, in_car ? &seat : nullptr);
     if (in_car) draw_own_car(seat, look, stereo);
   }
   resolve();

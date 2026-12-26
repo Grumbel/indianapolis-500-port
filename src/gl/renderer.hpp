@@ -22,6 +22,7 @@ struct Look {
   bool shadows = true;
   int lighting = 2;     // 0 = off, 1 = flat, 2 = smooth
   bool mirrors = true;  // with the 3D scene instead of the original's picture
+  bool mirror_car = true;  // show the player's car in real reflections
 };
 
 // How things are arranged around the driver in a headset.
@@ -102,8 +103,8 @@ private:
   void upload_palette(const amiga::Machine& machine, const game::World& world);
   void upload_moving(const game::Snapshot& snapshot);
   // Draws the scene to the current framebuffer, into the current viewport,
-  // which is `width` pixels wide.
-  void draw_scene(const View& view, Look look, int width);
+  // which is `width` pixels wide. With a seat, also draw the car's shadow.
+  void draw_scene(const View& view, Look look, int width, const View* seat);
   // The player's car around `seat`, over everything. After draw_scene().
   void draw_own_car(const View& seat, Look look, bool aimed_mirrors);
 
@@ -124,7 +125,6 @@ private:
   bool cockpit_beside_ = false;              // since prepare(): it reaches the edges, maybe with a menu in front
   float steering_ = 0;
   uint8_t own_color_[2] = {};
-  std::vector<game::Placement> own_shadow_;  // empty or one
   std::vector<game::Car> cars_;
   uint64_t world_serial_ = 0;
   unsigned side_tex_[2] = {};  // left, right

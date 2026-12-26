@@ -432,7 +432,9 @@ private:
     return write_ppm(path, both, 2 * SIZE, SIZE, 1);
   }
 
-  gl::Look look() const { return {settings_.haze, settings_.shadows != 0, settings_.lighting, settings_.mirrors != 0}; }
+  gl::Look look() const {
+    return {settings_.haze, settings_.shadows != 0, settings_.lighting, settings_.mirrors != 0, settings_.mirror_car != 0};
+  }
 
   // ---- menu ---------------------------------------------------------------
 
@@ -498,6 +500,7 @@ private:
       page.items.push_back(choice("Wide windows", settings_.widescreen, {{0, "4:3 picture"}, {1, "filled"}}));
       page.items.push_back(choice("Cockpit", settings_.cockpit, {{0, "original"}, {1, "3D"}}));
       page.items.push_back(choice("3D cockpit: mirrors", settings_.vr_mirrors, {{0, "wide picture"}, {1, "real reflection"}}));
+      page.items.push_back(choice("Own car in reflections", settings_.mirror_car, {{0, "hidden"}, {1, "visible"}}));
       if (vr_) {
         page.items.push_back(choice("Headset: cockpit", settings_.vr_car, {{0, "original, flat"}, {1, "3D"}}));
         page.items.push_back(choice("Headset: screen distance", settings_.vr_distance,

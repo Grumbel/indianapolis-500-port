@@ -17,7 +17,8 @@ having the focus, the keyboard does not. The controllers of the headset are not 
   messages, and of the flat cockpit.
 - **Mirrors**, with the 3D cockpit (Graphics, also for the window): "real reflection" is flat glass, turned to the driver
   as in a real car. It shows a narrow part of what is behind, about 16° wide, in its real size and
-  depth, with the own car's rear wheels, and another part when the head moves. "Wide picture" is
+  depth, with the car's rear wheels, and another part when the head moves.
+  Set "Own car in reflections" to "hidden" for an unobstructed view in both eyes. "Wide picture" is
   the same picture for both eyes on the glass, 55° wide in each mirror. With "Mirrors: original"
   it is the game's own picture instead.
 - **Horizon**: tilts with the car (the banking is 9°), or stays level (Graphics), which some

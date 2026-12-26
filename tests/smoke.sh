@@ -25,9 +25,10 @@ for video in ntsc pal opengl; do
       args+=(--opengl)
       sed -E 's/^([0-9]+) shot (race.)\.ppm$/&\n\1 glshot \2-gl.ppm/' "$script" > script.txt
       script=script.txt
-      shots+=(race1-gl race2-gl wide cockpit look)
+      shots+=(race1-gl race2-gl wide cockpit clear-mirrors look)
       printf '7600 save race.state\n7899 ram race.ram\n' >> script.txt
       printf '7900 glshot wide.ppm 1280x720\n7900 set cockpit 1\n7900 glshot cockpit.ppm 1280x720\n' >> script.txt
+      printf '7900 set mirror_car 0\n7900 glshot clear-mirrors.ppm 1280x720\n7900 set mirror_car 1\n' >> script.txt
       printf '7900 set look 2\n7900 look 1 0\n7908 glshot look.ppm 1280x720\n' >> script.txt
       sort -n -s -o script.txt script.txt
     fi
@@ -45,6 +46,10 @@ for shot in question menu race1 race2; do
 done
 (
   cd "$out/opengl"
+  if cmp -s cockpit.ppm clear-mirrors.ppm; then
+    echo "FAIL: hiding the car in the mirrors had no effect" >&2
+    exit 1
+  fi
   # The Escape menu flips between two copies of the same view every two
   # frames. Both must show the same track outside the menu, too.
   printf '10 load race.state\n309 ram loaded.ram\n310 shot loaded.ppm\n310 key Escape\n' > load.txt
