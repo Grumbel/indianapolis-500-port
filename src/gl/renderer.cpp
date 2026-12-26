@@ -88,7 +88,7 @@ out vec2 v_uv;
 flat out uvec4 v_style;
 flat out uint v_pattern;
 flat out float v_shade;
-noperspective out float v_coverage;
+out float v_uncovered;
 flat out vec2 v_extra;
 
 vec3 view(vec3 p, float w) {
@@ -112,7 +112,7 @@ void main() {
   vec3 p = view(position.xyz, at.w);
   float layer = extra.z;
   bool visible = true;
-  v_coverage = 1.0;
+  v_uncovered = 0.0;
   if (kind.x == 1u) {
     vec3 q = view(other.xyz, at.w);
     if (p.z < nearest && q.z < nearest) visible = false;
@@ -122,7 +122,10 @@ void main() {
     d = dot(d, d) > 1e-12 ? normalize(d) : vec2(1.0, 0.0);
     // Thinner than a pixel of the output: a pixel wide, but transparent.
     float half_width = at.w == 0.0 ? extra.x * pixel : extra.x / p.z, least = device_pixel * 0.5;
-    v_coverage = min(half_width / least, 1.0);
+    // Keep coverage linear on screen by multiplying by clip W here and
+    // its reciprocal below. With noperspective even solid triangles can
+    // lose coverage when clipped at the viewport on Mesa.
+    v_uncovered = (1.0 - min(half_width / least, 1.0)) * p.z;
     a += vec2(-d.y, d.x) * other.w * max(half_width, least);
     p.xy = a * p.z;
     layer += 50.0;
@@ -146,7 +149,7 @@ in vec2 v_uv;
 flat in uvec4 v_style;
 flat in uint v_pattern;
 flat in float v_shade;
-noperspective in float v_coverage;
+in float v_uncovered;
 flat in vec2 v_extra;
 uniform sampler2D palette;      // a row per screen line: the copper can change it
 uniform sampler2DArray crowd;
@@ -193,7 +196,7 @@ void main() {
   }
   int row = clamp(int(rows.y - gl_FragCoord.y * rows.x), 24, 147);  // the 3D view's, also around it
   vec3 c = texelFetch(palette, ivec2(int(v_style.x), row), 0).rgb;
-  float alpha = float(v_style.y) / 255.0 * v_coverage;
+  float alpha = float(v_style.y) / 255.0 * (1.0 - v_uncovered * gl_FragCoord.w);
   float far = length(v_view), rise = dot(v_view, zenith) / far;
   uint surface = v_style.z;
   float mist = 1.0 - exp(-far / haze_distance);
