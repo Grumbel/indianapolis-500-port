@@ -14,24 +14,21 @@
         pkgs = nixpkgs.legacyPackages.${system};
         version = "0.1.0";
         runtimeLibraries = pkgs.lib.makeLibraryPath [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ];
-        # Real SDL 2.30 for WASM and the R36S. nixpkgs' SDL2 is the SDL3
-        # compatibility layer, which those two targets cannot dlopen.
-        sdl2Src = pkgs.fetchFromGitHub {
-          owner = "libsdl-org";
-          repo = "SDL";
-          rev = "8236e01a9f758d15927624925c6043f84d8a261f"; # release-2.30.12
-          hash = "sha256-9f7V15p8Cso1TVxcd7bEFGO3C3oIhQikyLh4pWXLaiA=";
-        };
         zlibSrc = pkgs.srcOnly pkgs.zlib;
         win = import ./nix/windows.nix { inherit pkgs version; source = self; };
-        wasm = import ./nix/wasm.nix { inherit pkgs version sdl2Src zlibSrc; source = self; };
-        r36s = import ./nix/r36s.nix { inherit pkgs version sdl2Src; source = self; };
+        wasm = import ./nix/wasm.nix {
+          inherit pkgs version zlibSrc;
+          source = self;
+          sdlSrc = pkgs.sdl3.src;
+          sdlVersion = pkgs.sdl3.version;
+        };
+        r36s = import ./nix/r36s.nix { inherit pkgs version; source = self; };
         indy500 = pkgs.stdenv.mkDerivation {
           pname = "indianapolis500";
           inherit version;
           src = self;
           nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
-          buildInputs = [ pkgs.SDL2 pkgs.zlib pkgs.openxr-loader ];
+          buildInputs = [ pkgs.sdl3 pkgs.zlib pkgs.openxr-loader ];
           doCheck = true;
           # SteamVR's runtime looks for these by name (src/gl/vr.cpp).
           postFixup = "patchelf --add-rpath ${runtimeLibraries} $out/bin/indy500";
@@ -48,10 +45,10 @@
           inherit indy500;
           indy500-win64 = win.win64;
           indy500-win64-zip = win.win64Zip;
-          sdl2-wasm = wasm.sdl2Wasm;
+          sdl3-wasm = wasm.sdl3Wasm;
           indy500-wasm = wasm.indy500Wasm;
           arkos-sysroot = r36s.sysroot;
-          sdl2-r36s = r36s.sdl2;
+          sdl3-r36s = r36s.sdl3;
           indy500-r36s = r36s.r36s;
           indy500-r36s-portmaster = r36s.portmaster;
           indy500-r36s-portmaster-zip = r36s.portmasterZip;

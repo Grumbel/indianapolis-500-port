@@ -5,14 +5,14 @@
 
 #include "game/car_model.hpp"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #ifdef INDY500_GLES
 // ES 3.0, not the desktop headers: WebGL 2 and the R36S. ES 2.0's header
 // lacks texture arrays, integer attributes and the sized formats used below.
 #include <GLES3/gl3.h>
 #else
-#include <SDL_opengl.h>
-#include <SDL_opengl_glext.h>
+#include <SDL3/SDL_opengl.h>
+#include <SDL3/SDL_opengl_glext.h>
 #endif
 
 #include <algorithm>

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Analog driving. The game turns keys, joystick and mouse into a steering
-// angle, throttle and brake, 15 times per second. While the gamepad is used,
-// its values are put in their place (docs/simulation.md).
+// angle, throttle and brake, 15 times per second. A gamepad, joystick or
+// wheel puts its values in their place (docs/simulation.md). Mouse and keys
+// stay on the game's own path.
 #pragma once
 
 #include "amiga/machine.hpp"
@@ -35,6 +36,10 @@ public:
 
   // Largest steering angle relative to the standard.
   void set_sensitivity(float s) { sensitivity_ = s; }
+  // The stick's curve and speed limit, or a lock that follows the deflection.
+  void set_linear(bool linear) { linear_ = linear; }
+  // Keep writing the angle, including zero, so a wheel's center stays put.
+  void hold(bool hold) { hold_ = hold; }
 
   void execute(amiga::Machine& machine, uint32_t pc) override;
 
@@ -49,6 +54,7 @@ private:
   int age_ = 1000;  // frames since the game last read the controls
 
   float steer_ = 0, throttle_ = 0, brake_ = 0, sensitivity_ = 1;
+  bool linear_ = false, hold_ = false;
   bool steering_ = false, throttling_ = false, braking_ = false;  // set the last time
   bool brake_down_ = false, reverse_ = false;
 };

@@ -1,10 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# 64-bit Windows, cross-compiled with MinGW, as in Kurvenrausch. nixpkgs'
-# SDL2 is the compatibility layer over SDL3, which the program loads at run
-# time, so both DLLs are shipped. Anything else the exe imports (zlib, the
-# MinGW thread library) is copied from the build's own outputs.
+# 64-bit Windows, cross-compiled with MinGW, as in Kurvenrausch. SDL3 is
+# nixpkgs' own. Anything else the exe imports (the MinGW thread library) is
+# copied from the build's own outputs. zlib is linked in.
 #
 #   nix build .#indy500-win64       the folder
 #   nix build .#indy500-win64-zip   indy500-<version>-win64.zip
@@ -24,12 +23,12 @@ let
     inherit version;
     src = source;
     nativeBuildInputs = [ pkgs.cmake ];
-    buildInputs = [ crossPkgs.SDL2 crossPkgs.zlib crossPkgs.windows.mcfgthreads ];
+    buildInputs = [ crossPkgs.sdl3 crossPkgs.zlib crossPkgs.windows.mcfgthreads ];
     cmakeFlags = [
       "-DCMAKE_BUILD_TYPE=Release"
       "-DBUILD_TESTING=OFF"
       "-DINDY500_OPENXR=OFF"
-      "-DSDL2_DIR=${crossPkgs.SDL2.dev}/lib/cmake/SDL2"
+      "-DSDL3_DIR=${crossPkgs.sdl3.dev}/lib/cmake/SDL3"
     ];
   };
 
@@ -38,8 +37,8 @@ let
     mkdir -p $out
     cp ${game}/bin/indy500.exe $out/
     objdump=${cc}/bin/${cc.targetPrefix}objdump
-    # SDL2.dll is in the dev output; SDL3.dll is in sdl3's own output.
-    roots="${crossPkgs.SDL2} ${crossPkgs.SDL2.dev} ${crossPkgs.sdl3} ${crossPkgs.sdl3.dev} ${crossPkgs.zlib} ${crossPkgs.windows.mcfgthreads} ${cc.cc}"
+    # SDL3.dll is in sdl3's "out" output; the default output is "lib".
+    roots="${crossPkgs.sdl3.out} ${crossPkgs.sdl3.dev} ${crossPkgs.zlib} ${crossPkgs.windows.mcfgthreads} ${cc.cc}"
     system_dll() {
       local n
       n=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
@@ -75,10 +74,6 @@ let
       done < <("$objdump" -p "$file" | awk '/DLL Name/{print $3}')
     }
     copy_imports $out/indy500.exe
-    # sdl2-compat loads SDL3.dll by name. It is not in the import table.
-    # The DLL is in sdl3's "out" output; the default output is "lib".
-    cp ${crossPkgs.sdl3.out}/bin/SDL3.dll $out/
-    copy_imports $out/SDL3.dll
     cp ${source}/LICENSES/GPL-3.0-or-later.txt $out/COPYING.txt
     cat > $out/README.txt <<EOF
     Indianapolis 500: The Simulation ${version}

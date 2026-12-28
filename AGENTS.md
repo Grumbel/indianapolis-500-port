@@ -11,7 +11,7 @@ Interceptor port, whose 68000 core and blitter logic are used here.
   `paula.cpp`, `cia.*`, `floppy.*` – the chips.
 - `src/amiga/savestate.cpp` – savestates. New machine state must be added there
   (and `VERSION` increased). `src/slots.hpp` is the file format.
-- `src/main.cpp` – SDL2 front end, options, scripted input, disk copy saving;
+- `src/main.cpp` – SDL3 front end, options, scripted input, disk copy saving;
   `src/menu.hpp`, `src/settings.hpp` – the port's menu and its settings.
 - `src/look.hpp` – the driver's head, turned by the right stick.
 - `src/intro.hpp` – `--skip-intro`; it recognizes the screens by their looks.

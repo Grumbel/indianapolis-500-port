@@ -4,7 +4,7 @@
 // Host keyboard to Amiga raw key codes.
 #pragma once
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 
 inline int amiga_rawkey(SDL_Scancode sc) {
   switch (sc) {

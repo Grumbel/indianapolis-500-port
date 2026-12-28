@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Indianapolis 500: The Simulation -- SDL2 front end.
+// Indianapolis 500: The Simulation -- SDL3 front end.
 
-// Before every include. keymap.hpp includes SDL.h, and SDL otherwise renames
-// main() to SDL_main. On Windows that makes the startup call WinMain.
+// Before every include. keymap.hpp includes SDL3/SDL.h, and SDL otherwise
+// renames main() to SDL_main. On Windows that makes the startup call WinMain.
 #define SDL_MAIN_HANDLED
 
 #include "amiga/machine.hpp"
@@ -17,11 +17,13 @@
 #include "keymap.hpp"
 #include "look.hpp"
 #include "menu.hpp"
+#include "pad.hpp"
 #include "script.hpp"
 #include "settings.hpp"
 #include "slots.hpp"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 #include <zlib.h>
 
 #ifdef __EMSCRIPTEN__
@@ -29,6 +31,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -36,6 +39,17 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <vector>
+
+// pad::raw_button and pad::hat use these numbers. South/east/west/north are Xbox A/B/X/Y.
+static_assert(SDL_GAMEPAD_BUTTON_SOUTH == 0 && SDL_GAMEPAD_BUTTON_EAST == 1 && SDL_GAMEPAD_BUTTON_WEST == 2);
+static_assert(SDL_GAMEPAD_BUTTON_NORTH == 3 && SDL_GAMEPAD_BUTTON_BACK == 4 && SDL_GAMEPAD_BUTTON_GUIDE == 5);
+static_assert(SDL_GAMEPAD_BUTTON_START == 6 && SDL_GAMEPAD_BUTTON_LEFT_STICK == 7);
+static_assert(SDL_GAMEPAD_BUTTON_RIGHT_STICK == 8 && SDL_GAMEPAD_BUTTON_LEFT_SHOULDER == 9);
+static_assert(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER == 10);
+static_assert(SDL_GAMEPAD_BUTTON_DPAD_UP == 11 && SDL_GAMEPAD_BUTTON_DPAD_DOWN == 12);
+static_assert(SDL_GAMEPAD_BUTTON_DPAD_LEFT == 13 && SDL_GAMEPAD_BUTTON_DPAD_RIGHT == 14);
+static_assert(SDL_HAT_UP == 0x01 && SDL_HAT_RIGHT == 0x02 && SDL_HAT_DOWN == 0x04 && SDL_HAT_LEFT == 0x08);
 
 namespace fs = std::filesystem;
 
@@ -194,14 +208,16 @@ public:
       : opt_(opt), m_(machine), store_(store), controls_(machine) {}
 
   ~Frontend() override {
-    if (audio_) SDL_CloseAudioDevice(audio_);
-    if (pad_) SDL_GameControllerClose(pad_);
+    if (audio_) SDL_DestroyAudioStream(audio_);
+    if (pedals_) SDL_CloseJoystick(pedals_);
+    if (pad_) SDL_CloseGamepad(pad_);
+    if (joy_) SDL_CloseJoystick(joy_);
     if (menu_tex_) SDL_DestroyTexture(menu_tex_);
     if (tex_) SDL_DestroyTexture(tex_);
     if (ren_) SDL_DestroyRenderer(ren_);
     vr_.reset();
     gl_.reset();
-    if (context_) SDL_GL_DeleteContext(context_);
+    if (context_) SDL_GL_DestroyContext(context_);
     if (win_) SDL_DestroyWindow(win_);
     if (!opt_.headless || use_gl_) SDL_Quit();
   }
@@ -235,21 +251,20 @@ public:
     apply_settings();
     if (opt_.headless) {
       if (!use_gl_) return true;
-      SDL_SetHint(SDL_HINT_VIDEODRIVER, "offscreen");  // SDL_VIDEODRIVER overrides this
-      if (SDL_Init(SDL_INIT_VIDEO) != 0) return sdl_error("SDL_Init");
+      SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");  // SDL_VIDEODRIVER overrides this
+      if (!SDL_Init(SDL_INIT_VIDEO)) return sdl_error("SDL_Init");
       return open_gl_window(SDL_WINDOW_HIDDEN);
     }
     // With a headset the window often does not have the focus.
     if (opt_.vr) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) return sdl_error("SDL_Init");
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
-    const Uint32 flags = SDL_WINDOW_RESIZABLE | (opt_.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) return sdl_error("SDL_Init");
+    const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | (opt_.fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
     if (use_gl_ && !open_gl_window(flags)) {
       if (opt_.opengl > 0 || opt_.vr) return false;
       fprintf(stderr, "indy500: continuing without OpenGL\n");
       scene_.reset();
       gl_.reset();
-      if (context_) SDL_GL_DeleteContext(context_);
+      if (context_) SDL_GL_DestroyContext(context_);
       if (win_) SDL_DestroyWindow(win_);
       context_ = nullptr;
       win_ = nullptr;
@@ -267,32 +282,35 @@ public:
     }
     SDL_AudioSpec want{};
     want.freq = AUDIO_RATE;
-    want.format = AUDIO_S16SYS;
+    want.format = SDL_AUDIO_S16;
     want.channels = 2;
-    want.samples = 512;
-    audio_ = SDL_OpenAudioDevice(nullptr, 0, &want, nullptr, 0);
-    if (audio_) SDL_PauseAudioDevice(audio_, 0);
+    // The queue is filled from pace(). The device starts paused.
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
+    audio_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, nullptr, nullptr);
+    if (audio_) SDL_ResumeAudioStreamDevice(audio_);
     else fprintf(stderr, "indy500: no sound: %s\n", SDL_GetError());
     next_frame_ = SDL_GetPerformanceCounter();
     return true;
   }
 
 private:
-  bool open_window(Uint32 flags) {
-    win_ = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 320 * opt_.scale, 240 * opt_.scale, flags);
+  bool open_window(SDL_WindowFlags flags) {
+    win_ = SDL_CreateWindow(TITLE, 320 * opt_.scale, 240 * opt_.scale, flags);
     if (!win_) return sdl_error("SDL_CreateWindow");
-    ren_ = SDL_CreateRenderer(win_, -1, 0);
+    ren_ = SDL_CreateRenderer(win_, nullptr);
     if (!ren_) return sdl_error("SDL_CreateRenderer");
     // 320x200 fills a 4:3 screen on an NTSC monitor.
-    SDL_RenderSetLogicalSize(ren_, 640, 480);
+    SDL_SetRenderLogicalPresentation(ren_, 640, 480, SDL_LOGICAL_PRESENTATION_LETTERBOX);
     tex_ = SDL_CreateTexture(ren_, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, amiga::FB_W, amiga::FB_H);
     menu_tex_ = SDL_CreateTexture(ren_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Menu::W, Menu::H);
     if (!tex_ || !menu_tex_) return sdl_error("SDL_CreateTexture");
+    SDL_SetTextureScaleMode(tex_, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureScaleMode(menu_tex_, SDL_SCALEMODE_NEAREST);
     SDL_SetTextureBlendMode(menu_tex_, SDL_BLENDMODE_BLEND);
     return true;
   }
 
-  bool open_gl_window(Uint32 flags) {
+  bool open_gl_window(SDL_WindowFlags flags) {
 #ifdef INDY500_GLES
     // ES 3.0 is this renderer's OpenGL 3.3 (texture arrays, integer attributes,
     // multisample resolve). Do not pin channel sizes: that has failed to
@@ -305,8 +323,7 @@ private:
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
 #endif
-    win_ = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 320 * opt_.scale, 240 * opt_.scale,
-                            flags | SDL_WINDOW_OPENGL);
+    win_ = SDL_CreateWindow(TITLE, 320 * opt_.scale, 240 * opt_.scale, flags | SDL_WINDOW_OPENGL);
     if (!win_) return sdl_error("SDL_CreateWindow");
     context_ = SDL_GL_CreateContext(win_);
     if (!context_) return sdl_error(
@@ -409,8 +426,8 @@ private:
       if (!opt_.headless) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-          quit_ |= e.type == SDL_QUIT;
-          pad_event(e);  // the ones that are there from the start are announced now
+          quit_ |= e.type == SDL_EVENT_QUIT;
+          device_event(e);  // the ones that are there from the start are announced now
         }
       }
       if (quit_) return false;
@@ -448,16 +465,17 @@ public:
 private:
   // More than one if the display is at least twice as fast as the Amiga's.
   int pictures_per_frame() const {
-    SDL_DisplayMode mode;
-    if (SDL_GetCurrentDisplayMode(std::max(SDL_GetWindowDisplayIndex(win_), 0), &mode)) return 1;
-    return std::clamp(int(mode.refresh_rate / m_.frames_per_second() + 0.1), 1, 4);
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(win_);
+    const SDL_DisplayMode* mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+    if (!mode || mode->refresh_rate <= 0) return 1;
+    return std::clamp(int(mode->refresh_rate / m_.frames_per_second() + 0.1), 1, 4);
   }
 
   // `ahead`: seconds after the emulated frame, for faster displays.
   void present(double ahead = 0) {
     if (gl_) {
       int w = 0, h = 0;
-      SDL_GL_GetDrawableSize(win_, &w, &h);
+      SDL_GetWindowSizeInPixels(win_, &w, &h);
       gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
       const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
       gl_->draw(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look(), window(ahead), w, h);
@@ -467,10 +485,10 @@ private:
     SDL_UpdateTexture(tex_, nullptr, m_.framebuffer().data(), amiga::FB_W * 4);
     SDL_SetRenderDrawColor(ren_, 0, 0, 0, 255);
     SDL_RenderClear(ren_);
-    SDL_RenderCopy(ren_, tex_, nullptr, nullptr);
+    SDL_RenderTexture(ren_, tex_, nullptr, nullptr);
     if (menu_.open()) {
       SDL_UpdateTexture(menu_tex_, nullptr, menu_.draw().data(), Menu::W * 4);
-      SDL_RenderCopy(ren_, menu_tex_, nullptr, nullptr);
+      SDL_RenderTexture(ren_, menu_tex_, nullptr, nullptr);
     }
     SDL_RenderPresent(ren_);
   }
@@ -489,7 +507,7 @@ private:
     for (int i = 1; i >= 0; --i) vr_->submit(i, gl_->draw_eye(eyes[i], look(), room(), vr_->width(), vr_->height()));
     vr_->end_frame();
     int w = 0, h = 0;
-    SDL_GL_GetDrawableSize(win_, &w, &h);
+    SDL_GetWindowSizeInPixels(win_, &w, &h);
     gl_->mirror(w, h);
     SDL_GL_SwapWindow(win_);
     return true;
@@ -532,6 +550,7 @@ private:
     head_.set_mode(Head::Mode(settings_.look));
     m_.set_cpu_speed(settings_.cpu_speed);
     controls_.set_sensitivity(float(settings_.steering) / 100);
+    controls_.set_linear(settings_.steer_response == int(pad::Response::Linear));
   }
 
   MenuItem choice(const char* text, int& value, std::vector<std::pair<int, const char*>> options) {
@@ -557,8 +576,8 @@ private:
   }
 
   void toggle_fullscreen() {
-    bool full = SDL_GetWindowFlags(win_) & SDL_WINDOW_FULLSCREEN_DESKTOP;
-    SDL_SetWindowFullscreen(win_, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    bool full = (SDL_GetWindowFlags(win_) & SDL_WINDOW_FULLSCREEN) != 0;
+    SDL_SetWindowFullscreen(win_, !full);
   }
 
   void open_menu() {
@@ -566,7 +585,8 @@ private:
       release_all();
       m_.joystick(false, false, false, false, false);
       controls_.set(0, 0, 0);
-      if (audio_) SDL_ClearQueuedAudio(audio_);
+      controls_.hold(false);
+      if (audio_) SDL_ClearAudioStream(audio_);
     }
     MenuPage page{"INDIANAPOLIS 500", {}};
     page.items.push_back({.text = "Continue", .select = [this] { menu_.close(); }});
@@ -615,13 +635,12 @@ private:
   void open_controls() {
     MenuPage page{"CONTROLS", {}};
     page.items.push_back(choice("Triggers", settings_.swap_triggers, {{0, "LT throttle, RT brake"}, {1, "LT brake, RT throttle"}}));
-    page.items.push_back(choice("Stick steering", settings_.steering,
+    page.items.push_back(choice("Steering response", settings_.steer_response,
+                                {{0, "wheel linear, stick curved"}, {1, "linear"}, {2, "finer at center"}}));
+    page.items.push_back(choice("Steering amount", settings_.steering,
                                 {{40, "40%"}, {60, "60%"}, {80, "80%"}, {100, "100%"}, {130, "130%"}, {160, "160%"}, {200, "200%"}}));
     if (gl_ && !vr_) page.items.push_back(choice("Right stick: look around", settings_.look, {{0, "off"}, {1, "turn, click: ahead"}, {2, "point (360 degrees)"}}));
-    page.items.push_back({.text = "Gamepad", .value = [this] {
-      const char* name = pad_ ? SDL_GameControllerName(pad_) : nullptr;
-      return std::string(name ? name : pad_ ? "connected" : "none").substr(0, 40);
-    }});
+    page.items.push_back({.text = "Device", .value = [this] { return device_label(); }});
     menu_.push(std::move(page));
   }
 
@@ -705,8 +724,8 @@ private:
     const double freq = double(SDL_GetPerformanceFrequency());
     double length = 1 / m_.frames_per_second();
     if (audio_) {
-      double queued = SDL_GetQueuedAudioSize(audio_) / 4.0 / AUDIO_RATE;
-      if (queued < 0.2) SDL_QueueAudio(audio_, audio, Uint32(n * 4));
+      double queued = SDL_GetAudioStreamQueued(audio_) / 4.0 / AUDIO_RATE;
+      if (queued < 0.2) SDL_PutAudioStreamData(audio_, audio, int(n * 4));
       length *= 1 + std::clamp((queued - 0.05) * 0.2, -0.01, 0.01);
     }
     next_frame_ += Uint64(length * freq);
@@ -743,7 +762,7 @@ private:
 
   void set_grab(bool on) {
     grab_ = on;
-    SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
+    SDL_SetWindowRelativeMouseMode(win_, on);
     SDL_SetWindowTitle(win_, on ? (std::string(TITLE) + "  [F12: menu, releases the mouse]").c_str() : TITLE);
     if (!on) { m_.mouse_button(0, false); m_.mouse_button(1, false); }
   }
@@ -752,17 +771,17 @@ private:
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
       switch (e.type) {
-        case SDL_QUIT: quit_ = true; break;
-        case SDL_KEYDOWN: case SDL_KEYUP: {
-          bool down = e.type == SDL_KEYDOWN;
-          SDL_Scancode sc = e.key.keysym.scancode;
-          if (Menu::Key k; menu_.open() && down && !(e.key.keysym.mod & KMOD_ALT) && menu_key(sc, k)) { menu_.key(k); break; }
+        case SDL_EVENT_QUIT: quit_ = true; break;
+        case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
+          bool down = e.key.down;
+          SDL_Scancode sc = e.key.scancode;
+          if (Menu::Key k; menu_.open() && down && !(e.key.mod & SDL_KMOD_ALT) && menu_key(sc, k)) { menu_.key(k); break; }
           if (e.key.repeat) break;
-          if (down && (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
+          if (down && (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT)))) {
             toggle_fullscreen();
-          } else if (down && gl_ && sc == SDL_SCANCODE_G && (e.key.keysym.mod & KMOD_ALT)) {
+          } else if (down && gl_ && sc == SDL_SCANCODE_G && (e.key.mod & SDL_KMOD_ALT)) {
             settings_.new_view = !settings_.new_view;
-          } else if (down && vr_ && sc == SDL_SCANCODE_R && (e.key.keysym.mod & KMOD_CTRL)) {
+          } else if (down && vr_ && sc == SDL_SCANCODE_R && (e.key.mod & SDL_KMOD_CTRL)) {
             vr_->recenter();
           } else if (sc == SDL_SCANCODE_F12) {
             if (down) toggle_menu();
@@ -774,25 +793,34 @@ private:
           }
           break;
         }
-        case SDL_WINDOWEVENT:
-          if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) release_all();
-          break;
-        case SDL_MOUSEMOTION: if (grab_) move_mouse(e.motion.xrel, e.motion.yrel); break;
-        case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
+        case SDL_EVENT_WINDOW_FOCUS_LOST: release_all(); break;
+        case SDL_EVENT_MOUSE_MOTION: if (grab_) move_mouse(e.motion.xrel, e.motion.yrel); break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
           if (menu_.open()) break;
-          bool down = e.type == SDL_MOUSEBUTTONDOWN;
+          bool down = e.button.down;
           if (!grab_) { if (down && e.button.button == SDL_BUTTON_LEFT) set_grab(true); break; }
           if (e.button.button == SDL_BUTTON_LEFT) m_.mouse_button(0, down);
           if (e.button.button == SDL_BUTTON_RIGHT) m_.mouse_button(1, down);
           break;
         }
-        case SDL_CONTROLLERDEVICEADDED: case SDL_CONTROLLERDEVICEREMOVED: pad_event(e); break;
-        case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP:
-          if (pad_ && e.cbutton.which == pad_id()) pad_button(SDL_GameControllerButton(e.cbutton.button), e.type == SDL_CONTROLLERBUTTONDOWN);
+        case SDL_EVENT_GAMEPAD_ADDED: case SDL_EVENT_GAMEPAD_REMOVED:
+        case SDL_EVENT_JOYSTICK_ADDED: case SDL_EVENT_JOYSTICK_REMOVED: device_event(e); break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
+          if (pad_ && e.gbutton.which == id_) pad_button(SDL_GamepadButton(e.gbutton.button), e.gbutton.down);
           break;
+        case SDL_EVENT_JOYSTICK_BUTTON_DOWN: case SDL_EVENT_JOYSTICK_BUTTON_UP:
+          // A gamepad already reports these as gamepad buttons.
+          if (!pad_ && joy_ && e.jbutton.which == id_)
+            if (const int b = pad::raw_button(e.jbutton.button); b >= 0)
+              pad_button(SDL_GamepadButton(b), e.jbutton.down);
+          break;
+        case SDL_EVENT_JOYSTICK_HAT_MOTION:
+          if (!pad_ && joy_ && e.jhat.which == id_ && e.jhat.hat == 0) apply_hat(e.jhat.value);
+          break;
+        default: break;
       }
     }
-    if (pad_) poll_pad();
+    if (pad_ || joy_) poll_pad();
   }
 
   void toggle_menu() {
@@ -800,60 +828,221 @@ private:
     else open_menu();
   }
 
-  SDL_JoystickID pad_id() const { return SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad_)); }
-
-  // Gamepads come and go. The first one is used until it is unplugged.
-  void pad_event(const SDL_Event& e) {
-    if (e.type != SDL_CONTROLLERDEVICEADDED && e.type != SDL_CONTROLLERDEVICEREMOVED) return;
-    if (pad_ && e.type == SDL_CONTROLLERDEVICEREMOVED && e.cdevice.which == pad_id()) {
-      for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; ++b)
-        if (pad_keys_[b] != SDL_SCANCODE_UNKNOWN) pad_button(SDL_GameControllerButton(b), false);
-      SDL_GameControllerClose(pad_);
-      pad_ = nullptr;
-      m_.joystick(false, false, false, false, false);
-      controls_.set(0, 0, 0);
-      head_.stick(0, 0);
-    }
-    for (int i = 0; !pad_ && i < SDL_NumJoysticks(); ++i)
-      if (SDL_IsGameController(i)) pad_ = SDL_GameControllerOpen(i);
+  std::string device_label() const {
+    if (!pad_ && !joy_) return "none";
+    const char* raw = pad_ ? SDL_GetGamepadName(pad_) : SDL_GetJoystickName(joy_);
+    std::string name = raw && *raw ? raw : "connected";
+    const char* kind = wheel_ ? "wheel" : pad_ ? "gamepad" : "joystick";
+    if (name.size() > 40) name.resize(40);
+    return name + " (" + kind + ")";
   }
 
-  void pad_button(SDL_GameControllerButton b, bool down) {
-    if (b == SDL_CONTROLLER_BUTTON_START || b == SDL_CONTROLLER_BUTTON_GUIDE) {
+  static bool device_is_wheel(SDL_JoystickID id) {
+    return SDL_GetJoystickTypeForID(id) == SDL_JOYSTICK_TYPE_WHEEL || pad::name_is_wheel(SDL_GetJoystickNameForID(id));
+  }
+
+  void release_pad_keys() {
+    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b) {
+      const SDL_Scancode sc = pad_keys_[b];
+      pad_keys_[b] = SDL_SCANCODE_UNKNOWN;
+      if (sc == SDL_SCANCODE_UNKNOWN) continue;
+      if (int code = amiga_rawkey(sc); code >= 0 && held_[sc]) {
+        held_[sc] = false;
+        m_.key(uint8_t(code), false);
+      }
+    }
+  }
+
+  void close_pedals() {
+    if (!pedals_) return;
+    SDL_CloseJoystick(pedals_);
+    pedals_ = nullptr;
+    pedal_id_ = 0;
+    pedal_axis_[0] = pedal_axis_[1] = -1;
+  }
+
+  void close_device() {
+    release_pad_keys();
+    close_pedals();
+    if (pad_) SDL_CloseGamepad(pad_);
+    if (joy_) SDL_CloseJoystick(joy_);
+    pad_ = nullptr;
+    joy_ = nullptr;
+    id_ = 0;
+    wheel_ = false;
+    own_pedals_ = false;
+    hat_ = 0;
+    pedal_axis_[0] = pedal_axis_[1] = -1;
+    m_.joystick(false, false, false, false, false);
+    controls_.set(0, 0, 0);
+    controls_.hold(false);
+    head_.stick(0, 0);
+  }
+
+  // `skip0`: axis 0 is the wheel or stick. `all_axes`: every later axis of a
+  // wheel is a pedal, even when it rests in the middle.
+  void bind_pedals(SDL_Joystick* joy, bool skip0, bool all_axes) {
+    int idx[6], rest[6], n = 0;
+    const int count = std::min(SDL_GetNumJoystickAxes(joy), 6);
+    for (int a = skip0 ? 1 : 0; a < count && n < 6; ++a) {
+      Sint16 initial = 0;
+      if (!SDL_GetJoystickAxisInitialState(joy, a, &initial)) initial = 0;
+      if (!all_axes && !pad::pedal_axis(initial)) continue;
+      idx[n] = a;
+      rest[n] = initial;
+      ++n;
+    }
+    const pad::Pedals p = pad::assign_pedals(idx, n);
+    auto rest_of = [&](int axis) {
+      for (int i = 0; i < n; ++i)
+        if (idx[i] == axis) return rest[i];
+      return 0;
+    };
+    pedal_axis_[0] = p.throttle;
+    pedal_axis_[1] = p.brake;
+    pedal_rest_[0] = p.throttle >= 0 ? rest_of(p.throttle) : 0;
+    pedal_rest_[1] = p.brake >= 0 ? rest_of(p.brake) : 0;
+  }
+
+  // A wheel with no pedal axes of its own can still have a separate board.
+  void find_pedal_board() {
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetJoysticks(&count);
+    if (!ids) return;
+    for (int i = 0; i < count; ++i) {
+      const SDL_JoystickID jid = ids[i];
+      if (jid == id_ || SDL_IsGamepad(jid) || device_is_wheel(jid)) continue;
+      SDL_Joystick* j = SDL_OpenJoystick(jid);
+      if (!j) continue;
+      bind_pedals(j, false, false);
+      if (pedal_axis_[0] >= 0 || pedal_axis_[1] >= 0) {
+        pedals_ = j;
+        pedal_id_ = SDL_GetJoystickID(j);
+        SDL_free(ids);
+        return;
+      }
+      SDL_CloseJoystick(j);
+    }
+    SDL_free(ids);
+  }
+
+  void ensure_pedals() {
+    if (pad_ || !joy_ || !wheel_ || own_pedals_) {
+      close_pedals();
+      return;
+    }
+    if (!pedals_) find_pedal_board();
+  }
+
+  // A wheel wins over a gamepad, which wins over any other joystick. The same
+  // open device is left alone: closing it would drop buttons and pedal rests.
+  void open_device() {
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetJoysticks(&count);
+    if (!ids || count <= 0) {
+      if (ids) SDL_free(ids);
+      if (pad_ || joy_) close_device();
+      return;
+    }
+    auto wheel = std::vector<uint8_t>(size_t(count));
+    auto mapped = std::vector<uint8_t>(size_t(count));
+    for (int i = 0; i < count; ++i) {
+      wheel[size_t(i)] = device_is_wheel(ids[i]) ? 1 : 0;
+      mapped[size_t(i)] = SDL_IsGamepad(ids[i]) ? 1 : 0;
+    }
+    const int chosen = pad::choose_device(wheel.data(), mapped.data(), count);
+    const SDL_JoystickID id = chosen >= 0 ? ids[chosen] : 0;
+    const bool is_wheel = chosen >= 0 && wheel[size_t(chosen)];
+    const bool is_pad = chosen >= 0 && mapped[size_t(chosen)];
+    SDL_free(ids);
+    if (chosen < 0) {
+      if (pad_ || joy_) close_device();
+      return;
+    }
+    if (id == id_ && (pad_ || joy_)) {
+      ensure_pedals();
+      return;
+    }
+    if (pad_ || joy_) close_device();
+    wheel_ = is_wheel;
+    if (is_pad) {
+      pad_ = SDL_OpenGamepad(id);
+      if (!pad_) { wheel_ = false; return; }
+      id_ = SDL_GetJoystickID(SDL_GetGamepadJoystick(pad_));
+    } else {
+      joy_ = SDL_OpenJoystick(id);
+      if (!joy_) { wheel_ = false; return; }
+      id_ = SDL_GetJoystickID(joy_);
+      bind_pedals(joy_, true, wheel_);
+      own_pedals_ = pedal_axis_[0] >= 0 || pedal_axis_[1] >= 0;
+    }
+    ensure_pedals();
+  }
+
+  void device_event(const SDL_Event& e) {
+    const bool removed = e.type == SDL_EVENT_JOYSTICK_REMOVED || e.type == SDL_EVENT_GAMEPAD_REMOVED;
+    const bool added = e.type == SDL_EVENT_JOYSTICK_ADDED || e.type == SDL_EVENT_GAMEPAD_ADDED;
+    if (!removed && !added) return;
+    if (removed) {
+      const SDL_JoystickID which = e.type == SDL_EVENT_JOYSTICK_REMOVED ? e.jdevice.which : e.gdevice.which;
+      if (pedals_ && which == pedal_id_) {
+        close_pedals();
+        find_pedal_board();
+        return;
+      }
+      if (which == id_) close_device();
+    }
+    open_device();
+  }
+
+  void apply_hat(int value) {
+    const pad::DPad now = pad::hat(value), was = pad::hat(hat_);
+    hat_ = value;
+    auto edge = [this](bool down, bool before, SDL_GamepadButton b) {
+      if (down != before) pad_button(b, down);
+    };
+    edge(now.up, was.up, SDL_GAMEPAD_BUTTON_DPAD_UP);
+    edge(now.down, was.down, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    edge(now.left, was.left, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+    edge(now.right, was.right, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+  }
+
+  void pad_button(SDL_GamepadButton b, bool down) {
+    if (b == SDL_GAMEPAD_BUTTON_START || b == SDL_GAMEPAD_BUTTON_GUIDE) {
       if (down) toggle_menu();
       return;
     }
-    if (vr_ && b == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+    if (vr_ && b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
       if (down) vr_->recenter();
       return;
     }
-    if (b == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+    if (b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
       if (down && !menu_.open()) head_.click();
       return;
     }
     if (menu_.open()) {
       if (!down) return;
-      if (b == SDL_CONTROLLER_BUTTON_DPAD_UP) menu_.key(Menu::Key::Up);
-      if (b == SDL_CONTROLLER_BUTTON_DPAD_DOWN) menu_.key(Menu::Key::Down);
-      if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT) menu_.key(Menu::Key::Left);
-      if (b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) menu_.key(Menu::Key::Right);
-      if (b == SDL_CONTROLLER_BUTTON_A) menu_.key(Menu::Key::Select);
-      if (b == SDL_CONTROLLER_BUTTON_B) menu_.key(Menu::Key::Back);
+      if (b == SDL_GAMEPAD_BUTTON_DPAD_UP) menu_.key(Menu::Key::Up);
+      if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN) menu_.key(Menu::Key::Down);
+      if (b == SDL_GAMEPAD_BUTTON_DPAD_LEFT) menu_.key(Menu::Key::Left);
+      if (b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) menu_.key(Menu::Key::Right);
+      if (b == SDL_GAMEPAD_BUTTON_SOUTH) menu_.key(Menu::Key::Select);
+      if (b == SDL_GAMEPAD_BUTTON_EAST) menu_.key(Menu::Key::Back);
       if (!menu_.open()) pad_wait_ = true;
       return;
     }
     if (down && controls_.driving()) {
-      pad_adjust_at_ = SDL_GetTicks64() + 400;
+      pad_adjust_at_ = SDL_GetTicks() + 400;
       if (adjust(b)) return;
     }
-    // The rest of the buttons are keys.
+    // The rest of the buttons are keys. South/east/west/north are Xbox A/B/X/Y.
     SDL_Scancode sc = SDL_SCANCODE_UNKNOWN;
     switch (b) {
-      case SDL_CONTROLLER_BUTTON_BACK: sc = SDL_SCANCODE_ESCAPE; break;
-      case SDL_CONTROLLER_BUTTON_Y: sc = SDL_SCANCODE_RETURN; break;
-      case SDL_CONTROLLER_BUTTON_X: sc = controls_.driving() ? SDL_SCANCODE_C : SDL_SCANCODE_SPACE; break;
-      case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: sc = SDL_SCANCODE_COMMA; break;
-      case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: sc = SDL_SCANCODE_PERIOD; break;
+      case SDL_GAMEPAD_BUTTON_BACK: sc = SDL_SCANCODE_ESCAPE; break;
+      case SDL_GAMEPAD_BUTTON_NORTH: sc = SDL_SCANCODE_RETURN; break;
+      case SDL_GAMEPAD_BUTTON_WEST: sc = controls_.driving() ? SDL_SCANCODE_C : SDL_SCANCODE_SPACE; break;
+      case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: sc = SDL_SCANCODE_COMMA; break;
+      case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: sc = SDL_SCANCODE_PERIOD; break;
       default: return;
     }
     if (!down) sc = pad_keys_[b];
@@ -866,20 +1055,20 @@ private:
 
   // The car's screens, in the pits and while driving: up and down choose one of
   // F1 to F10 or the pit crew's, left and right change the value.
-  bool adjust(SDL_GameControllerButton b) {
+  bool adjust(SDL_GamepadButton b) {
     switch (b) {
-      case SDL_CONTROLLER_BUTTON_DPAD_UP: case SDL_CONTROLLER_BUTTON_DPAD_DOWN: {
+      case SDL_GAMEPAD_BUTTON_DPAD_UP: case SDL_GAMEPAD_BUTTON_DPAD_DOWN: {
         const int count = game::Controls::PIT_CREW + controls_.in_pit_box();
-        const int step = b == SDL_CONTROLLER_BUTTON_DPAD_UP ? count - 1 : 1;
+        const int step = b == SDL_GAMEPAD_BUTTON_DPAD_UP ? count - 1 : 1;
         const int at = (std::max(controls_.screen(), 0) + step) % count;
         if (at == game::Controls::PIT_CREW) controls_.show_pit_crew();
         else tap(SDL_Scancode(SDL_SCANCODE_F1 + at));
         return true;
       }
-      case SDL_CONTROLLER_BUTTON_DPAD_LEFT: tap(SDL_SCANCODE_COMMA); return true;
-      case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: tap(SDL_SCANCODE_PERIOD); return true;
-      case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: tap(SDL_SCANCODE_BACKSPACE); return true;  // wheel or item
-      case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: tap(SDL_SCANCODE_SPACE); return true;
+      case SDL_GAMEPAD_BUTTON_DPAD_LEFT: tap(SDL_SCANCODE_COMMA); return true;
+      case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: tap(SDL_SCANCODE_PERIOD); return true;
+      case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: tap(SDL_SCANCODE_BACKSPACE); return true;  // wheel or item
+      case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: tap(SDL_SCANCODE_SPACE); return true;
       default: return false;
     }
   }
@@ -890,20 +1079,20 @@ private:
     releases_.push_back({m_.frame_count() + uint64_t(frames), code});
   }
 
-  // Beyond the dead zone, 0 to 1 and finer around the center.
-  static float stick(int v) {
-    const float x = std::clamp((std::abs(float(v)) - 3500) / (32000 - 3500), 0.0f, 1.0f);
-    return std::copysign(x * (0.35f + 0.65f * x), float(v));
-  }
-
   void poll_pad() {
-    auto axis = [this](SDL_GameControllerAxis a) { return SDL_GameControllerGetAxis(pad_, a); };
-    auto button = [this](SDL_GameControllerButton b) { return SDL_GameControllerGetButton(pad_, b) != 0; };
+    const bool linear = pad::linear_steering(pad::Response(settings_.steer_response), wheel_);
+    controls_.set_linear(linear);
+    controls_.hold(wheel_ && controls_.driving() && !menu_.open());
+
+    const int x = pad_ ? SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFTX) : SDL_GetJoystickAxis(joy_, 0);
+    const int y = pad_ ? SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFTY)
+                       : (SDL_GetNumJoystickAxes(joy_) > 1 ? SDL_GetJoystickAxis(joy_, 1) : 0);
     constexpr int DEAD = 12000;
-    const int x = axis(SDL_CONTROLLER_AXIS_LEFTX), y = axis(SDL_CONTROLLER_AXIS_LEFTY);
     if (menu_.open()) {
+      // The wheel's rim is not a menu stick. The hat and the buttons are.
+      if (wheel_) { pad_dir_ = 0; return; }
       const int dir = y < -DEAD * 3 / 2 ? 1 : y > DEAD * 3 / 2 ? 2 : x < -DEAD * 3 / 2 ? 3 : x > DEAD * 3 / 2 ? 4 : 0;
-      const Uint64 now = SDL_GetTicks64();
+      const Uint64 now = SDL_GetTicks();
       if (dir && (dir != pad_dir_ || now >= pad_repeat_)) {
         pad_repeat_ = now + (dir != pad_dir_ ? 400 : 120);
         constexpr Menu::Key KEYS[] = {Menu::Key::Up, Menu::Key::Down, Menu::Key::Left, Menu::Key::Right};
@@ -912,33 +1101,50 @@ private:
       pad_dir_ = dir;
       return;
     }
-    head_.stick(float(axis(SDL_CONTROLLER_AXIS_RIGHTX)) / 32000, float(axis(SDL_CONTROLLER_AXIS_RIGHTY)) / 32000);
+    if (pad_) head_.stick(float(SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_RIGHTX)) / 32000,
+                          float(SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_RIGHTY)) / 32000);
     // The button that closed the menu is not for the game.
-    bool fire = button(SDL_CONTROLLER_BUTTON_A), second = button(SDL_CONTROLLER_BUTTON_B);
+    const bool fire = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_SOUTH)
+                           : SDL_GetNumJoystickButtons(joy_) > 0 && SDL_GetJoystickButton(joy_, 0);
+    const bool second = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_EAST)
+                             : SDL_GetNumJoystickButtons(joy_) > 1 && SDL_GetJoystickButton(joy_, 1);
+    bool use_fire = fire, use_second = second;
     if (pad_wait_) {
-      if (fire || second) fire = second = false;
+      if (fire || second) use_fire = use_second = false;
       else pad_wait_ = false;
     }
-    bool up = button(SDL_CONTROLLER_BUTTON_DPAD_UP), down = button(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
-    bool left = button(SDL_CONTROLLER_BUTTON_DPAD_LEFT), right = button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+    const pad::DPad pov = !pad_ && SDL_GetNumJoystickHats(joy_) > 0 ? pad::hat(SDL_GetJoystickHat(joy_, 0)) : pad::DPad{};
+    const bool up = (pad_ && SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_UP)) || pov.up;
+    const bool down = (pad_ && SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) || pov.down;
+    const bool left = (pad_ && SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) || pov.left;
+    const bool right = (pad_ && SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) || pov.right;
     if (controls_.driving()) {
-      auto trigger = [](int v) { return std::clamp((float(v) - 1500) / (32000 - 1500), 0.0f, 1.0f); };
-      float throttle = trigger(axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT)), brake = trigger(axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
+      float throttle = 0, brake = 0;
+      if (pad_) {
+        throttle = pad::trigger(SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
+        brake = pad::trigger(SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+      } else {
+        SDL_Joystick* ped = pedals_ ? pedals_ : joy_;
+        if (pedal_axis_[0] >= 0) throttle = pad::pedal_from_rest(SDL_GetJoystickAxis(ped, pedal_axis_[0]), pedal_rest_[0]);
+        if (pedal_axis_[1] >= 0) brake = pad::pedal_from_rest(SDL_GetJoystickAxis(ped, pedal_axis_[1]), pedal_rest_[1]);
+      }
       if (settings_.swap_triggers) std::swap(throttle, brake);
-      controls_.set(stick(x), fire ? 1 : throttle, second ? 1 : brake);
+      const float steer = wheel_ ? pad::wheel_axis(x, !linear) : pad::gamepad_stick(x, !linear);
+      controls_.set(steer, use_fire ? 1 : throttle, use_second ? 1 : brake);
       m_.joystick(false, false, false, false, false);
-      if (const Uint64 now = SDL_GetTicks64(); (left || right) && now >= pad_adjust_at_) {
-        adjust(left ? SDL_CONTROLLER_BUTTON_DPAD_LEFT : SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+      if (const Uint64 now = SDL_GetTicks(); (left || right) && now >= pad_adjust_at_) {
+        adjust(left ? SDL_GAMEPAD_BUTTON_DPAD_LEFT : SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
         pad_adjust_at_ = now + 130;
       }
       return;
     }
     controls_.set(0, 0, 0);
-    m_.joystick(up || y < -DEAD, down || y > DEAD, left || x < -DEAD, right || x > DEAD, fire || second);
+    const int jx = wheel_ ? 0 : x, jy = wheel_ ? 0 : y;
+    m_.joystick(up || jy < -DEAD, down || jy > DEAD, left || jx < -DEAD, right || jx > DEAD, use_fire || use_second);
   }
 
   // Window pixels to lores mouse counts, keeping the fraction.
-  void move_mouse(int dx, int dy) {
+  void move_mouse(float dx, float dy) {
     int w = 1, h = 1;
     SDL_GetWindowSize(win_, &w, &h);
     double f = 320.0 / std::max(1, std::min(w, h * 4 / 3));
@@ -951,7 +1157,7 @@ private:
   }
 
   void release_all() {
-    for (int sc = 0; sc < SDL_NUM_SCANCODES; ++sc)
+    for (int sc = 0; sc < SDL_SCANCODE_COUNT; ++sc)
       if (held_[sc]) {
         held_[sc] = false;
         m_.key(uint8_t(amiga_rawkey(SDL_Scancode(sc))), false);
@@ -1006,8 +1212,8 @@ private:
       } else if (e.cmd == "look") {
         head_.stick(float(std::atof(arg(0).c_str())), float(std::atof(arg(1).c_str())));
       } else if (e.cmd == "button") {
-        const SDL_GameControllerButton b = SDL_GameControllerGetButtonFromString(arg(0).c_str());
-        if (b == SDL_CONTROLLER_BUTTON_INVALID) { bad_script(e); return; }
+        const SDL_GamepadButton b = SDL_GetGamepadButtonFromString(arg(0).c_str());
+        if (b == SDL_GAMEPAD_BUTTON_INVALID) { bad_script(e); return; }
         if (arg(1) != "up") pad_button(b, true);
         if (arg(1) != "down") pad_button(b, false);
       } else if (e.cmd == "save" || e.cmd == "load") {
@@ -1073,15 +1279,22 @@ private:
   bool skipping_ = false;
   Intro intro_;
   bool use_gl_ = false;
-  SDL_AudioDeviceID audio_ = 0;
-  SDL_GameController* pad_ = nullptr;
-  SDL_Scancode pad_keys_[SDL_CONTROLLER_BUTTON_MAX] = {};  // sent for buttons that are down
+  SDL_AudioStream* audio_ = nullptr;
+  SDL_Gamepad* pad_ = nullptr;    // set when the chosen device has a gamepad mapping
+  SDL_Joystick* joy_ = nullptr;   // the same device when it has no mapping
+  SDL_Joystick* pedals_ = nullptr;  // a separate pedal board for a wheel
+  SDL_JoystickID id_ = 0, pedal_id_ = 0;
+  bool wheel_ = false, own_pedals_ = false;
+  int pedal_axis_[2] = {-1, -1};
+  int pedal_rest_[2] = {};
+  int hat_ = 0;
+  SDL_Scancode pad_keys_[SDL_GAMEPAD_BUTTON_COUNT] = {};  // sent for buttons that are down
   int pad_dir_ = 0;
   Uint64 pad_repeat_ = 0, pad_adjust_at_ = 0;
   bool pad_wait_ = false;
   Uint64 next_frame_ = 0;
   bool quit_ = false, grab_ = false;
-  bool held_[SDL_NUM_SCANCODES] = {};
+  bool held_[SDL_SCANCODE_COUNT] = {};
   double mouse_[2] = {};
   WavWriter wav_;
   std::vector<ScriptEvent> script_;

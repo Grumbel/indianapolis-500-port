@@ -6,9 +6,8 @@
 # against nixpkgs' glibc does not run there, so this builds against a
 # sysroot made of eoan's arm64 packages (the same packages Kurvenrausch
 # uses), plus zlib. The compiler is nixpkgs' aarch64 cross GCC; every
-# header and library comes from the sysroot. SDL2 is built against that
-# sysroot and shipped in the port: ArkOS's own SDL2 is older than the one
-# this program is written for.
+# header and library comes from the sysroot. SDL3 is built against that
+# sysroot and shipped in the port: ArkOS does not ship SDL3.
 #
 # The 3D view needs OpenGL ES 3.0. The Mali-G31 provides it. ES 2.0 would
 # not run these shaders (texture arrays, integer attributes, texelFetch).
@@ -20,15 +19,14 @@
 { pkgs
 , version
 , source
-, sdl2Src
 }:
 
 let
   lib = pkgs.lib;
 
   # eoan arm64: glibc, kernel headers, GCC 9's runtime and libstdc++ headers,
-  # and the headers (with the libraries they name) SDL2's KMS/DRM, EGL/GLES,
-  # ALSA and udev code is built against. SDL2 loads those libraries from the
+  # and the headers (with the libraries they name) SDL3's KMS/DRM, EGL/GLES,
+  # ALSA and udev code is built against. SDL3 loads those libraries from the
   # device. zlib is linked normally; the device has libz.so.1.
   debs = [
     { file = "pool/main/g/glibc/libc6_2.30-0ubuntu2_arm64.deb"; sha256 = "4853da1e3c9eae109708b30dc5df00b7ced888c09f0e77bf6731015a97fb859a"; }
@@ -140,12 +138,12 @@ let
   # GCC 9 keeps std::filesystem in libstdc++fs.
   cxx = driver "arkos-g++" "g++" cxxflags "-nostdlib++ ${ldflags}" "-lstdc++fs -lstdc++ -lm";
 
-  # KMS/DRM video with EGL/GLES, ALSA, evdev/udev. Those libraries are
-  # dlopen'ed from the device. No X11 or Wayland.
-  sdl2 = pkgs.stdenv.mkDerivation {
-    pname = "sdl2-r36s";
-    version = "2.30.12";
-    src = sdl2Src;
+  # SDL3, built for the device against the sysroot and shipped inside the
+  # port (ArkOS does not ship SDL3). KMS/DRM video with EGL/GLES, ALSA,
+  # evdev/udev. Those libraries are dlopen'ed from the device.
+  sdl3 = pkgs.stdenv.mkDerivation {
+    pname = "sdl3-r36s";
+    inherit (pkgs.sdl3) version src;
     nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
     env = {
       PKG_CONFIG_LIBDIR = "${sysroot}/usr/lib/${multiarch}/pkgconfig:${sysroot}/usr/share/pkgconfig";
@@ -164,14 +162,13 @@ let
       "-DCMAKE_BUILD_TYPE=Release"
       "-DCMAKE_SKIP_RPATH=ON"
       "-DSDL_SHARED=ON" "-DSDL_STATIC=OFF"
-      "-DSDL_TEST=OFF" "-DSDL_TESTS=OFF" "-DSDL_INSTALL_TESTS=OFF"
+      "-DSDL_TESTS=OFF" "-DSDL_EXAMPLES=OFF" "-DSDL_INSTALL_TESTS=OFF"
       "-DSDL_X11=OFF" "-DSDL_WAYLAND=OFF" "-DSDL_VULKAN=OFF" "-DSDL_OPENGL=OFF"
-      "-DSDL_RPI=OFF" "-DSDL_VIVANTE=OFF" "-DSDL_DIRECTFB=OFF"
-      "-DSDL_OPENGLES=ON" "-DSDL_KMSDRM=ON" "-DSDL_ALSA=ON" "-DSDL_LIBUDEV=ON"
       "-DSDL_PULSEAUDIO=OFF" "-DSDL_PIPEWIRE=OFF" "-DSDL_JACK=OFF" "-DSDL_SNDIO=OFF"
-      "-DSDL_ESD=OFF" "-DSDL_ARTS=OFF" "-DSDL_NAS=OFF" "-DSDL_OSS=OFF"
-      "-DSDL_DBUS=OFF" "-DSDL_IBUS=OFF" "-DSDL_LIBSAMPLERATE=OFF"
-      "-DSDL_RPATH=OFF"
+      "-DSDL_DBUS=OFF" "-DSDL_IBUS=OFF" "-DSDL_LIBURING=OFF" "-DSDL_CAMERA=OFF"
+      # No X11/Wayland on purpose: the documented way past SDL's desktop check.
+      "-DSDL_UNIX_CONSOLE_BUILD=ON"
+      "-DSDL_KMSDRM=ON" "-DSDL_ALSA=ON" "-DSDL_LIBUDEV=ON" "-DSDL_OPENGLES=ON"
     ];
     dontPatchELF = true;
     dontStrip = true;
@@ -198,8 +195,8 @@ let
       "-DBUILD_TESTING=OFF"
       "-DINDY500_OPENXR=OFF"
       "-DINDY500_GLES=ON"
-      "-DSDL2_INCLUDE_DIRS=${sdl2}/include/SDL2"
-      "-DSDL2_LIBRARIES=${sdl2}/lib/libSDL2.so"
+      "-DSDL3_INCLUDE_DIRS=${sdl3}/include"
+      "-DSDL3_LIBRARIES=${sdl3}/lib/libSDL3.so"
       "-DZLIB_LIBRARY=${sysroot}/usr/lib/${multiarch}/libz.so"
       "-DZLIB_INCLUDE_DIR=${sysroot}/usr/include"
     ];
@@ -221,7 +218,7 @@ let
     installPhase = ''
       mkdir -p $out/indy500/libs
       install -m755 ${r36s}/bin/indy500 $out/indy500/indy500
-      cp -a ${sdl2}/lib/libSDL2*.so* $out/indy500/libs/
+      cp -a ${sdl3}/lib/libSDL3.so* $out/indy500/libs/
       cp ${source}/LICENSES/GPL-3.0-or-later.txt $out/indy500/LICENSE.txt
       cp ${source}/mk/r36s/Indy500.sh $out/Indy500.sh
       chmod +x $out/Indy500.sh
@@ -237,5 +234,5 @@ let
   '';
 
 in {
-  inherit sysroot sdl2 r36s portmaster portmasterZip;
+  inherit sysroot sdl3 r36s portmaster portmasterZip;
 }

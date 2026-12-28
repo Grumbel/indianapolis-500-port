@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # The WebAssembly build: the game compiled with Emscripten into a web page
-# (index.html / indy500.html, indy500.js, indy500.wasm). SDL2 and zlib are
+# (index.html / indy500.html, indy500.js, indy500.wasm). SDL3 and zlib are
 # built from source so nothing is downloaded during the build. The page asks
 # for the game disk; it is not part of the package. Drawing is WebGL 2,
 # which is OpenGL ES 3.0.
@@ -13,7 +13,8 @@
 { pkgs
 , version
 , source
-, sdl2Src
+, sdlSrc
+, sdlVersion
 , zlibSrc
 }:
 
@@ -28,22 +29,22 @@ let
     chmod -R u+w "$EM_CACHE"
   '';
 
-  # Static SDL2 and zlib for wasm32, installed in one prefix.
-  sdl2Wasm = pkgs.stdenv.mkDerivation {
-    pname = "sdl2-wasm";
-    version = "2.30.12";
+  # Static SDL3 and zlib for wasm32, installed in one prefix.
+  sdl3Wasm = pkgs.stdenv.mkDerivation {
+    pname = "sdl3-wasm";
+    version = sdlVersion;
     dontUnpack = true;
     dontConfigure = true;
     dontUseCmakeConfigure = true;
     nativeBuildInputs = [ emscripten pkgs.cmake pkgs.python3 ];
     env = {
-      SDL_SRC = "${sdl2Src}";
+      SDL_SRC = "${sdlSrc}";
       ZLIB_SRC = "${zlibSrc}";
     };
     buildPhase = ''
       runHook preBuild
-      ${setupEmCache "sdl2"}
-      PREFIX=$PWD/prefix bash ${source}/mk/wasm/scripts/build-sdl2.sh
+      ${setupEmCache "sdl3"}
+      PREFIX=$PWD/prefix bash ${source}/mk/wasm/scripts/build-sdl3.sh
       runHook postBuild
     '';
     installPhase = ''
@@ -54,7 +55,7 @@ let
     '';
     dontStrip = true; # the host's strip does not know wasm objects
     meta = {
-      description = "Static SDL2 and zlib for wasm32-emscripten";
+      description = "Static SDL3 and zlib for wasm32-emscripten";
       license = pkgs.lib.licenses.zlib;
       platforms = pkgs.lib.platforms.linux;
     };
@@ -73,8 +74,8 @@ let
       emcmake cmake -S . -B build \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX=$out \
-        -DSDL2_ROOT=${sdl2Wasm} \
-        -DZLIB_ROOT=${sdl2Wasm} \
+        -DSDL3_ROOT=${sdl3Wasm} \
+        -DZLIB_ROOT=${sdl3Wasm} \
         -DINDY500_GLES=ON \
         -DINDY500_OPENXR=OFF \
         -DBUILD_TESTING=OFF
@@ -105,5 +106,5 @@ let
   };
 
 in {
-  inherit sdl2Wasm indy500Wasm serveApp;
+  inherit sdl3Wasm indy500Wasm serveApp;
 }

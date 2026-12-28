@@ -9,7 +9,8 @@
 //   vrshot <file.ppm> [yaw pitch roll] (degrees: right, up, clockwise; both
 //     eyes of a headset side by side, with OpenGL)
 //   save <file>   load <file> (savestates)
-//   pad <steer -1..1> <throttle 0..1> <brake 0..1> (kept until changed)
+//   pad <steer -1..1> <throttle 0..1> <brake 0..1> (kept until changed;
+//     curved and speed-limited, or linear with "set steer_response 1")
 //   look <x> <y> (right stick, -1..1: right, down; kept until changed)
 //   button <SDL gamepad button name> [down|up|tap]
 //   menu toggle|<key name> (the port's menu; headless, the game goes on)

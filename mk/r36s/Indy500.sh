@@ -41,7 +41,7 @@ export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}"
 
-# Select+Start quits. SDL2 is the one shipped in libs/ (ArkOS's is older).
+# Select+Start quits. SDL3 is the one shipped in libs/ (ArkOS does not have it).
 $GPTOKEYB "indy500" &
 pm_platform_helper "$GAMEDIR/indy500"
 export LD_LIBRARY_PATH="$GAMEDIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

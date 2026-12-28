@@ -5,8 +5,8 @@
 
 Port of the 1990 Amiga game. The original code runs on an emulated Amiga; the
 3D view is drawn with OpenGL ES 3.0. Native aarch64, linked against an
-ArkOS-era (Ubuntu 19.10) userland. SDL2 comes in `libs/` because the copy on
-ArkOS is too old for this build. The picture fills the 640x480 screen.
+ArkOS-era (Ubuntu 19.10) userland. SDL3 comes in `libs/` because ArkOS does
+not ship it. The picture fills the 640x480 screen.
 
 The game disk is not included. Put an ADF image, or the ZIP it came in, into
 the `indy500/` folder next to the program.

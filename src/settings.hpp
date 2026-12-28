@@ -22,7 +22,8 @@ struct Settings {
   int cockpit = 0;      // in the window: 0 = the original's picture, 1 = 3D
   int cpu_speed = 8;
   int swap_triggers = 0;  // 0: left = throttle, right = brake
-  int steering = 100;     // percent
+  int steering = 100;     // percent of full lock
+  int steer_response = 0; // 0 = wheel linear and stick curved, 1 = linear, 2 = finer at the center
   int look = 1;           // right stick: 0 = unused, 1 = turns the head, 2 = points where to look
   int vr_distance = 70;   // of the game's screen, centimeters
   int vr_car = 1;         // the player's car in 3D
@@ -44,6 +45,7 @@ struct Settings {
     f("cpu_speed", cpu_speed, 1, 16);
     f("swap_triggers", swap_triggers, 0, 1);
     f("steering", steering, 40, 200);
+    f("steer_response", steer_response, 0, 2);
     f("look", look, 0, 2);
     f("vr_distance", vr_distance, 40, 200);
     f("vr_car", vr_car, 0, 1);

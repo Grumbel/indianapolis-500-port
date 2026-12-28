@@ -63,8 +63,10 @@ as well.
   23–27 for the pit crew, which appears while `$9271a` bit 0 is set: standing in
   the pit box. Tables per item: next `$92406`, previous `$92422`, Return `$921ee`,
   `.` `$922ce`, `,` `$9233e`.
-- The port's gamepad writes these variables directly
-  (`src/game/controls.cpp`).
+- A gamepad, joystick or wheel writes these variables directly
+  (`src/game/controls.cpp`). Mouse and keys keep the game's own steering.
+  Linear steering uses the whole lock. The curved response used for a stick
+  is finer around the center and gives less lock as speed rises.
 
 ## The car
 

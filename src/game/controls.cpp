@@ -4,6 +4,7 @@
 #include "game/controls.hpp"
 
 #include "game/locate.hpp"
+#include "pad.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -74,16 +75,15 @@ void Controls::show_pit_crew() {
 
 void Controls::execute(amiga::Machine&, uint32_t pc) {
   age_ = 0;
-  // Positive angles are to the left. The value after the last one from the gamepad is zero; then the game's
-  // own handling of the keys goes on from there.
+  // Positive angles are to the left. After the last value from a stick the
+  // angle is zero once, and the game's own keys continue from there. A wheel
+  // holds its angle, including the center, so the mouse pursuit stays off.
   if (pc - delta_ == STORE_STEERING.addr) {
-    if (steer_ == 0 && !steering_) return;
-    steering_ = steer_ != 0;
+    if (steer_ == 0 && !steering_ && !hold_) return;
+    steering_ = steer_ != 0 || hold_;
     const float mph = float(m_.read16(operand(REF_SPEED))) / 256 * 3.41f;
-    // Full deflection turns the wheels a little further than the tires can
-    // follow: measured, that is 500 of $C80 at 187 mph.
-    const float limit = std::min(1.0f, sensitivity_ / (1 + std::pow(mph / 92, 1.6f)));
-    m_.cpu.d[1] = uint16_t(int16_t(std::lround(-steer_ * limit * float(MAX_ANGLE))));
+    const float fraction = pad::lock_fraction(steer_, sensitivity_, mph, linear_);
+    m_.cpu.d[1] = uint16_t(int16_t(std::lround(std::copysign(fraction, -steer_) * float(MAX_ANGLE))));
     m_.write16(m_.read32(REF_DEVICE + delta_ + 4), 1);
     return;
   }

@@ -1,7 +1,7 @@
 # Indianapolis 500: The Simulation – Linux port
 
 Port of the 1990 Amiga version of **Indianapolis 500: The Simulation**
-(Papyrus Design Group / Electronic Arts) to Linux with C++ and SDL2.
+(Papyrus Design Group / Electronic Arts) to Linux with C++ and SDL3.
 
 The original game code runs on an emulated Amiga: a 68000 interpreter plus the
 chips the game programs directly (copper, bitplanes, sprites, blitter, Paula
@@ -25,7 +25,7 @@ part of this repository and must not be committed. Dumps known to work:
 
     nix run . -- 'Indianapolis 500 ….zip'
 
-or, with CMake, SDL2 and zlib installed (`nix develop` provides them):
+or, with CMake, SDL3 and zlib installed (`nix develop` provides them):
 
     cmake -B build && cmake --build build
     ./build/indy500 'Indianapolis 500 ….zip'
@@ -72,7 +72,9 @@ this works.
 
 ## Controls
 
-The game reads the Amiga keyboard, mouse and joystick:
+The game reads the Amiga keyboard, mouse and joystick. Mouse and keyboard
+stay on that path. A gamepad, joystick or steering wheel writes the steering
+angle, throttle and brake itself.
 
 | Host | Game |
 |---|---|
@@ -85,20 +87,25 @@ The game reads the Amiga keyboard, mouse and joystick:
 | F11 or Alt+Return | full screen |
 | Alt+G | original / OpenGL 3D view |
 
-| Gamepad | |
+| Gamepad, joystick or wheel | |
 |---|---|
-| Left stick | analog steering, finer at high speed; joystick in menus |
-| Left / right trigger | throttle / brake, analog (can be swapped in the menu) |
-| Right stick | look around (see below) |
+| Left stick or wheel | steering. A wheel keeps a proportion of full lock and holds the center. A stick is finer around the center and allows less lock as speed rises. The menu can force either response. "Steering amount" scales it: 100% is full lock at full deflection. |
+| Triggers or pedals | throttle / brake, analog (the menu can swap the two). Two pedals are throttle then brake. Three are clutch, throttle, brake, and the clutch is ignored. A wheel with no pedals uses a separate pedal board. |
+| Right stick | look around, on a gamepad (see below) |
 | A, B | full throttle, brake; select in menus |
 | Brake, pressed again at a standstill | reverse, until the throttle is used |
-| D-pad up / down | driving and in the pits: previous / next screen (F1–F10, and the pit crew in the pit box); joystick in menus |
-| D-pad left / right | lower / raise the value shown, hold to repeat |
+| D-pad or hat, up / down | driving and in the pits: previous / next screen (F1–F10, and the pit crew in the pit box); joystick in menus |
+| D-pad or hat, left / right | lower / raise the value shown, hold to repeat |
 | Shoulder buttons | previous / next wheel or item of the screen |
 | X | hold the speed (key C); in menus Space |
 | Y | Return: in the pit box, carry out the change (fuel, tires) |
 | Back | Escape: the game's menu |
 | Start | the port's menu |
+
+A wheel is preferred when a wheel and a gamepad are both plugged in. A joystick
+SDL has no game-controller mapping for is used as well: its first axis steers,
+and its hat and face buttons match a gamepad. The wheel itself does not move
+menus; the hat and the buttons do.
 
 The right stick can work in three ways ("Right stick: look around" under "Controls"):
 
