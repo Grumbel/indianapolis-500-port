@@ -25,7 +25,7 @@ disk into `/roms/ports/indy89/`.
 | Right / left trigger | throttle / brake, on the default layout |
 | A, B | full throttle, brake; select in menus |
 | LB, RB | previous / next screen (F1–F10) |
-| D-pad up / down | raise / lower the value shown; in menus, the joystick |
+| D-pad up / down | up and down on the screen shown; in menus, the joystick |
 | D-pad left / right | previous / next item (the wheels, or the front and the rear) |
 | X | hold the speed; in menus, Space |
 | Y | confirm in the pit box |
@@ -33,6 +33,8 @@ disk into `/roms/ports/indy89/`.
 | Start | the port's menu (savestates, graphics, controls) |
 | Right stick | look around, or gas (up) and brake (down) when that layout is chosen |
 | Select+Start | quit |
+
+Up follows the picture. On the standings, wings, rubber, shocks and cambers the original's increase moves the marker down.
 
 The port's menu, under Controls, switches the default, gas and brake on the right stick, and a custom layout. Customize learns an axis or a button by moving it.
 

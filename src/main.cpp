@@ -1702,8 +1702,16 @@ private:
   }
 
   // Shoulders step through F1–F10 (and the pit crew in the pit box). Up and
-  // down raise and lower the value. Left and right are Shift+Tab and Tab:
-  // the previous and next item, which is the wheels or the front and the rear.
+  // down follow the picture. Left and right are Shift+Tab and Tab: the
+  // previous and next item, which is the wheels or the front and the rear.
+  //
+  // The original has no up and down for these. `.` increases and `,`
+  // decreases. On the standings, wings, rubber, shocks and cambers that
+  // increase moves the marker down, or scrolls the list down the pole.
+  static bool increase_moves_down(int screen) {
+    return screen == 1 || screen == 3 || screen == 4 || screen == 7 || screen == 8;
+  }
+
   void apply_tap(pad::Act act) {
     switch (act) {
       case pad::Act::PrevScreen:
@@ -1715,8 +1723,12 @@ private:
         else tap(SDL_Scancode(SDL_SCANCODE_F1 + at));
         return;
       }
-      case pad::Act::Raise: tap(SDL_SCANCODE_PERIOD); return;
-      case pad::Act::Lower: tap(SDL_SCANCODE_COMMA); return;
+      case pad::Act::Raise:
+      case pad::Act::Lower: {
+        const bool increase = (act == pad::Act::Raise) != increase_moves_down(controls_.screen());
+        tap(increase ? SDL_SCANCODE_PERIOD : SDL_SCANCODE_COMMA);
+        return;
+      }
       case pad::Act::PrevItem: tap_prev_item(); return;
       case pad::Act::NextItem: tap(SDL_SCANCODE_TAB); return;
       default: return;

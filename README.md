@@ -101,14 +101,16 @@ angle, throttle and brake itself.
 | A, B | full throttle, brake; select in menus |
 | Brake, pressed again at a standstill | reverse, until the throttle is used |
 | LB, RB (the shoulder buttons) | previous / next screen (F1–F10, and the pit crew in the pit box) |
-| D-pad or hat, up / down | raise / lower the value shown, hold to repeat |
+| D-pad or hat, up / down | up and down on the screen shown, hold to repeat |
 | D-pad or hat, left / right | previous / next item on that screen (Shift+Tab / Tab): the wheels, or the front and the rear |
 | X | hold the speed (key C); in menus Space |
 | Y | Return: in the pit box, carry out the change (fuel, tires) |
 | Back | Escape: the game's menu |
 | Start | the port's menu |
 
-The d-pad and the hat are a 4-way gate: a diagonal does nothing.
+The d-pad and the hat are a 4-way gate: a diagonal does nothing. Up follows
+the picture. On the standings, wings, rubber, shocks and cambers the
+original's increase moves the marker down, or scrolls the list down the pole.
 
 "Layout" under Controls is one of three:
 
