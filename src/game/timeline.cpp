@@ -24,37 +24,40 @@ bool is_cut(const Snapshot& a, const Snapshot& b) {
 }  // namespace
 
 void Timeline::show(std::shared_ptr<const Snapshot> s) {
-  if (!s || (!history_.empty() && history_.back()->serial == s->serial)) return;
-  if (!history_.empty() && (s->serial < history_.back()->serial || s->tick > history_.back()->tick + 30 || is_cut(*history_.back(), *s)))
-    history_.clear();
-  if (history_.empty()) now_ = double(s->tick);
-  history_.push_back(std::move(s));
+  if (!s || (count_ > 0 && history_[count_ - 1]->serial == s->serial)) return;
+  if (count_ > 0 && (s->serial < history_[count_ - 1]->serial || s->tick > history_[count_ - 1]->tick + 30 || is_cut(*history_[count_ - 1], *s)))
+    clear();
+  if (count_ == 0) now_ = double(s->tick);
+  if (count_ == history_.size()) {
+    for (size_t i = 1; i < count_; ++i) history_[i - 1] = std::move(history_[i]);
+    --count_;
+  }
+  history_[count_++] = std::move(s);
   since_ = 0;
-  while (history_.size() > 4) history_.pop_front();
 }
 
 void Timeline::advance(double seconds) {
-  if (history_.empty()) return;
+  if (count_ == 0) return;
   const double steps = seconds * STEPS_PER_SECOND;
   now_ += steps;
   since_ += steps;
-  if (history_.size() < 2) { now_ = double(history_.back()->tick); return; }
+  if (count_ < 2) { now_ = double(history_[count_ - 1]->tick); return; }
   // The pictures come at irregular times: follow them gently, with a margin
   // for those that are a frame late.
   constexpr double MARGIN = 0.3;
-  const double last = double(history_.back()->tick), interval = last - double(history_[history_.size() - 2]->tick);
+  const double last = double(history_[count_ - 1]->tick), interval = last - double(history_[count_ - 2]->tick);
   const double ideal = last - interval - MARGIN + since_, error = ideal - now_;
   if (std::abs(error) > interval + 1) now_ = ideal;
   else now_ += error * std::min(1.0, seconds * 4);
-  now_ = std::clamp(now_, double(history_.front()->tick), last);
+  now_ = std::clamp(now_, double(history_[0]->tick), last);
 }
 
 Snapshot Timeline::at(bool smooth, double ahead) const {
-  if (history_.empty()) return {};
+  if (count_ == 0) return {};
   const double t = now_ + ahead * STEPS_PER_SECOND;
-  if (!smooth || history_.size() < 2 || t >= double(history_.back()->tick)) return *history_.back();
+  if (!smooth || count_ < 2 || t >= double(history_[count_ - 1]->tick)) return *history_[count_ - 1];
   size_t i = 0;
-  while (i + 2 < history_.size() && double(history_[i + 1]->tick) <= t) ++i;
+  while (i + 2 < count_ && double(history_[i + 1]->tick) <= t) ++i;
   const Snapshot &a = *history_[i], &b = *history_[i + 1];
   return interpolate(a, b, std::clamp(float((t - double(a.tick)) / double(b.tick - a.tick)), 0.0f, 1.0f));
 }

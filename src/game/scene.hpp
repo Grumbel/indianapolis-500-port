@@ -77,7 +77,8 @@ public:
   // The scene in the buffer at this address, or null.
   const Scene* scene(uint32_t buffer) const;
   // The track; changes only if the serial number does. Null before the first scene.
-  const World* world() const { return world_loaded_ ? &world_ : nullptr; }
+  const World* world() const { return world_.get(); }
+  std::shared_ptr<const World> world_ptr() const { return world_; }
   uint64_t world_serial() const { return world_serial_; }
 
   void execute(amiga::Machine& machine, uint32_t pc) override;
@@ -102,8 +103,7 @@ private:
   amiga::Machine& m_;
   bool attached_ = false;
   uint32_t delta_ = 0;  // where the code is, relative to the addresses in scene.cpp
-  World world_;
-  bool world_loaded_ = false;
+  std::shared_ptr<World> world_;
   uint64_t world_serial_ = 0;
 
   Scene scenes_[2];

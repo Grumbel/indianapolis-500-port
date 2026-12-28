@@ -31,15 +31,21 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 // pad::raw_button and pad::hat use these numbers. South/east/west/north are Xbox A/B/X/Y.
@@ -75,6 +81,90 @@ uint64_t mono_ns() {
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
 }
+
+// Emulated frame bundled with the scene timeline so the render thread can
+// interpolate and draw without touching the running Machine.
+struct PublishedFrame {
+  gl::Frame frame;
+  game::Timeline timeline;
+  uint64_t seq = 0;
+  uint64_t published_ns = 0;
+  double fps = 60.0;
+  bool cockpit = true;
+};
+
+// Triple-buffered mailbox: emulation writes to write_, swaps into ready_;
+// rendering swaps ready_ into read_. Neither thread allocates or blocks on
+// the other's work.
+class FrameMailbox {
+public:
+  PublishedFrame& write_slot() { return slots_[write_]; }
+
+  void publish() {
+    {
+      std::lock_guard lock(mutex_);
+      write_slot().seq = ++seq_;
+      std::swap(write_, ready_);
+      has_ready_ = true;
+    }
+    cv_.notify_one();
+  }
+
+  bool fetch(uint64_t seen_seq, std::chrono::nanoseconds timeout, bool wait) {
+    std::unique_lock lock(mutex_);
+    if (wait && seq_ == seen_seq)
+      cv_.wait_for(lock, timeout, [&] { return seq_ != seen_seq || wake_; });
+    wake_ = false;
+    if (!has_ready_ || seq_ == seen_seq) return false;
+    std::swap(read_, ready_);
+    has_ready_ = false;
+    return true;
+  }
+
+  void wake() {
+    {
+      std::lock_guard lock(mutex_);
+      wake_ = true;
+    }
+    cv_.notify_one();
+  }
+
+  const PublishedFrame& read_slot() const { return slots_[read_]; }
+  bool has_frame() const { return slots_[read_].seq != 0; }
+
+private:
+  PublishedFrame slots_[3];
+  int write_ = 0, ready_ = 1, read_ = 2;
+  uint64_t seq_ = 0;
+  bool has_ready_ = false;
+  bool wake_ = false;
+  std::mutex mutex_;
+  std::condition_variable cv_;
+};
+
+struct EmuCmd {
+  enum class Kind { Key, MouseMove, MouseButton, Joystick, Tap, TapPrevItem, ShowPitCrew, ApplySettings };
+  Kind kind = Kind::Key;
+  int a = 0, b = 0, c = 0, d = 0, e = 0;
+  float sens = 1.0f;
+};
+
+struct MainCmd {
+  enum class Kind { MenuToggle, MenuKey, Look, Button, Set };
+  Kind kind = Kind::Look;
+  std::string text;
+  int a = 0;
+  bool b = false;
+  float x = 0, y = 0;
+};
+
+struct ShotRequest {
+  std::string path;
+  int w = 0, h = 0;
+  bool smooth = false, vr = false;
+  float yaw = 0, pitch = 0, roll = 0;
+  bool pending = false;
+};
 
 struct Options {
   amiga::Machine::Config machine;
@@ -362,8 +452,8 @@ public:
       m_.enable_host_time();
       stat_start_ = mono_ns();
     }
-    if (opt_.skip_intro || settings_.skip_intro) begin_skip();
 #ifdef __EMSCRIPTEN__
+    if (opt_.skip_intro || settings_.skip_intro) begin_skip();
     // A blocking loop never returns to the browser, so input and WebGL stall.
     emscripten_set_main_loop_arg([](void* p) {
       auto* self = static_cast<Frontend*>(p);
@@ -374,6 +464,9 @@ public:
     }, this, 0, 1);
     return 0;
 #else
+    threaded_ = gl_ && !opt_.headless;
+    if (opt_.skip_intro || settings_.skip_intro) begin_skip();
+    if (threaded_) return run_threaded();
     while (tick()) {}
     finish();
     return m_.halted() ? 1 : 0;
@@ -381,6 +474,364 @@ public:
   }
 
 private:
+#ifndef __EMSCRIPTEN__
+  int run_threaded() {
+    want_cpu_speed_.store(settings_.cpu_speed);
+    want_sens_.store(float(settings_.steering) / 100);
+    want_linear_.store(settings_.steer_response == int(pad::Response::Linear));
+    emu_thread_ = std::thread([this] { emu_main(); });
+
+    uint64_t seen_seq = 0;
+    uint64_t last_render_ns = mono_ns();
+    while (!quit_.load()) {
+      const bool had_input = poll_events();
+      drain_main_cmds();
+      sync_emu_pause();
+      if (quit_.load()) break;
+      if (had_input) menu_dirty_ = true;
+
+      if (handle_shot_request(seen_seq)) continue;
+
+      const bool menu_open = menu_.open();
+      const bool want_smooth = settings_.new_view && settings_.smooth && !menu_open;
+      const double target_hz = display_refresh_rate();
+      const uint64_t target_ns = uint64_t(1e9 / target_hz);
+      const uint64_t now_ns = mono_ns();
+      const uint64_t elapsed_ns = now_ns - last_render_ns;
+
+      const bool have_frame = mailbox_.has_frame();
+      const bool interpolating = have_frame && want_smooth && mailbox_.read_slot().frame.has_scene &&
+                                 !mailbox_.read_slot().timeline.empty();
+
+      bool got_new = false;
+      bool handled_shot = false;
+      if (vr_) {
+        got_new = mailbox_.fetch(seen_seq, {}, false);
+      } else if (interpolating) {
+        // Pace to the display refresh rate and pick up the latest frame when
+        // it is time to draw, avoiding double-renders when emulation and
+        // display are both near 60 Hz.
+        if (elapsed_ns < target_ns && !menu_dirty_) {
+          const auto wait = std::chrono::nanoseconds(target_ns - elapsed_ns);
+          const uint64_t wait_until = now_ns + uint64_t(wait.count());
+          for (;;) {
+            const uint64_t cur = mono_ns();
+            if (cur >= wait_until || quit_.load()) break;
+            if (mailbox_.fetch(seen_seq, std::chrono::nanoseconds(wait_until - cur), true)) {
+              seen_seq = mailbox_.read_slot().seq;
+              if (mailbox_.read_slot().frame.has_scene && !mailbox_.read_slot().cockpit)
+                head_.center();
+              got_new = true;
+            }
+            if (handle_shot_request(seen_seq)) { handled_shot = true; break; }
+          }
+        } else {
+          got_new = mailbox_.fetch(seen_seq, {}, false);
+        }
+      } else {
+        const auto wait = std::chrono::milliseconds(8);
+        got_new = mailbox_.fetch(seen_seq, wait, !menu_dirty_);
+      }
+      if (handled_shot) continue;
+      if (got_new) {
+        seen_seq = mailbox_.read_slot().seq;
+        if (mailbox_.read_slot().frame.has_scene && !mailbox_.read_slot().cockpit)
+          head_.center();
+      }
+      if (handle_shot_request(seen_seq)) continue;
+      if (quit_.load()) break;
+
+      const uint64_t render_now = mono_ns();
+      const double head_dt = std::clamp(double(render_now - last_render_ns) / 1e9, 0.0, 0.05);
+      if (!menu_open) head_.advance(head_dt);
+
+      const bool need_draw = vr_ || got_new || menu_dirty_ || interpolating ||
+                             (mailbox_.has_frame() && elapsed_ns >= uint64_t(1e9 / 30.0));
+      if (!need_draw) continue;
+
+      last_render_ns = render_now;
+      menu_dirty_ = false;
+      if (mailbox_.has_frame()) {
+        const PublishedFrame& pf = mailbox_.read_slot();
+        double ahead = 0;
+        if (want_smooth && pf.frame.has_scene && !pf.timeline.empty())
+          ahead = std::clamp(double(render_now - pf.published_ns) / 1e9, 0.0, 1.0 / pf.fps);
+        if (!vr_picture(pf, ahead)) present_frame(pf, ahead);
+      } else {
+        SDL_Delay(2);
+      }
+    }
+
+    quit_.store(true);
+    set_emu_paused(false);
+    emu_cv_.notify_all();
+    {
+      std::lock_guard lock(shot_mutex_);
+      shot_cv_.notify_all();
+    }
+    if (emu_thread_.joinable()) emu_thread_.join();
+    finish();
+    return m_.halted() ? 1 : 0;
+  }
+
+  void emu_main() {
+    next_frame_ = SDL_GetPerformanceCounter();
+    while (!quit_.load() && !m_.halted()) {
+      {
+        std::unique_lock lock(emu_mutex_);
+        if (emu_paused_) {
+          emu_parked_ = true;
+          emu_cv_.notify_all();
+          emu_cv_.wait(lock, [&] { return !emu_paused_ || quit_.load(); });
+          emu_parked_ = false;
+          emu_cv_.notify_all();
+          if (quit_.load()) break;
+          next_frame_ = SDL_GetPerformanceCounter();
+        }
+      }
+      if (skipping_.load()) {
+        if (!tick_skip()) break;
+        continue;
+      }
+      drain_emu_cmds();
+      run_script();
+      if (quit_.load()) break;
+      if (scene_) {
+        const uint64_t t = opt_.stats ? mono_ns() : 0;
+        scene_->update();
+        if (opt_.stats) stat_scene_ += mono_ns() - t;
+      }
+      controls_.update();
+      ctrl_driving_.store(controls_.driving());
+      ctrl_screen_.store(controls_.screen());
+      ctrl_in_pit_box_.store(controls_.in_pit_box());
+      m_.run_frame();
+      store_.update(m_.floppy);
+      if (opt_.frames >= 0 && m_.frame_count() >= uint64_t(opt_.frames)) {
+        quit_.store(true);
+        break;
+      }
+    }
+    {
+      std::lock_guard lock(emu_mutex_);
+      emu_parked_ = true;
+      emu_done_ = true;
+    }
+    emu_cv_.notify_all();
+    quit_.store(true);
+    mailbox_.wake();
+  }
+
+  void publish_frame(bool cockpit = true) {
+    const uint64_t t0 = opt_.stats ? mono_ns() : 0;
+    PublishedFrame& pf = mailbox_.write_slot();
+    capture_frame(m_, *scene_, pf.frame);
+    pf.timeline = timeline_;
+    pf.published_ns = mono_ns();
+    pf.fps = m_.frames_per_second();
+    pf.cockpit = cockpit;
+    mailbox_.publish();
+    if (opt_.stats) stat_publish_ += mono_ns() - t0;
+  }
+
+  void set_emu_paused(bool paused) {
+    if (!threaded_) return;
+    std::unique_lock lock(emu_mutex_);
+    emu_paused_ = paused;
+    emu_cv_.notify_all();
+    if (paused) emu_cv_.wait(lock, [&] { return emu_parked_ || emu_done_; });
+  }
+
+  void sync_emu_pause() {
+    if (!threaded_) return;
+    const bool want = menu_.open();
+    if (want == emu_was_paused_) return;
+    emu_was_paused_ = want;
+    set_emu_paused(want);
+  }
+
+  void push_emu_cmd(const EmuCmd& cmd) {
+    std::lock_guard lock(cmd_mutex_);
+    emu_cmds_.push_back(cmd);
+  }
+
+  void drain_emu_cmds() {
+    std::deque<EmuCmd> cmds;
+    {
+      std::lock_guard lock(cmd_mutex_);
+      cmds.swap(emu_cmds_);
+    }
+    for (const EmuCmd& c : cmds) {
+      switch (c.kind) {
+        case EmuCmd::Kind::Key: m_.key(uint8_t(c.a), c.b != 0); break;
+        case EmuCmd::Kind::MouseMove: m_.mouse_move(c.a, c.b); break;
+        case EmuCmd::Kind::MouseButton: m_.mouse_button(c.a, c.b != 0); break;
+        case EmuCmd::Kind::Joystick: m_.joystick(c.a != 0, c.b != 0, c.c != 0, c.d != 0, c.e != 0); break;
+        case EmuCmd::Kind::Tap:
+          m_.key(uint8_t(c.a), true);
+          releases_.push_back({m_.frame_count() + uint64_t(c.b), uint8_t(c.a)});
+          break;
+        case EmuCmd::Kind::TapPrevItem:
+          if (!c.a) {
+            m_.key(uint8_t(c.b), true);
+            releases_.push_back({m_.frame_count() + 4, uint8_t(c.b)});
+          }
+          m_.key(uint8_t(c.c), true);
+          releases_.push_back({m_.frame_count() + 3, uint8_t(c.c)});
+          break;
+        case EmuCmd::Kind::ShowPitCrew: controls_.show_pit_crew(); break;
+        case EmuCmd::Kind::ApplySettings:
+          m_.set_cpu_speed(c.a);
+          controls_.set_linear(c.b != 0);
+          controls_.set_sensitivity(c.sens);
+          break;
+      }
+    }
+    if (ctrl_dirty_.exchange(false)) {
+      controls_.set(ctrl_steer_.load(), ctrl_throttle_.load(), ctrl_brake_.load());
+      controls_.hold(ctrl_hold_.load());
+      controls_.set_linear(ctrl_linear_.load());
+    }
+  }
+
+  void push_main_cmd(MainCmd cmd) {
+    std::lock_guard lock(main_cmd_mutex_);
+    main_cmds_.push_back(std::move(cmd));
+  }
+
+  void drain_main_cmds() {
+    if (clear_held_.exchange(false)) {
+      for (bool& held : held_) held = false;
+      head_.center();
+    }
+    std::deque<MainCmd> cmds;
+    {
+      std::lock_guard lock(main_cmd_mutex_);
+      cmds.swap(main_cmds_);
+    }
+    for (const MainCmd& c : cmds) {
+      switch (c.kind) {
+        case MainCmd::Kind::MenuToggle: toggle_menu(); break;
+        case MainCmd::Kind::MenuKey: menu_.key(Menu::Key(c.a)); break;
+        case MainCmd::Kind::Look: head_.stick(c.x, c.y); break;
+        case MainCmd::Kind::Button: script_button(SDL_GamepadButton(c.a), c.b); break;
+        case MainCmd::Kind::Set:
+          settings_.each([&](const char* key, int& value, int least, int most) {
+            if (c.text == key) value = std::clamp(c.a, least, most);
+          });
+          head_.set_mode(Head::Mode(settings_.look));
+          menu_dirty_ = true;
+          break;
+      }
+    }
+  }
+
+  bool handle_shot_request(uint64_t& seen_seq) {
+    ShotRequest req;
+    {
+      std::lock_guard lock(shot_mutex_);
+      if (!shot_req_.pending) return false;
+      req = shot_req_;
+    }
+    if (mailbox_.fetch(seen_seq, {}, false)) {
+      seen_seq = mailbox_.read_slot().seq;
+      if (mailbox_.read_slot().frame.has_scene && !mailbox_.read_slot().cockpit)
+        head_.center();
+    }
+    const PublishedFrame& pf = mailbox_.read_slot();
+    if (req.vr) {
+      if (!write_eyes(pf, req.path, req.yaw, req.pitch, req.roll))
+        fprintf(stderr, "indy89: cannot write %s\n", req.path.c_str());
+    } else {
+      gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
+      const game::Snapshot snap = pf.timeline.at(req.smooth);
+      if (!write_ppm(req.path, gl_->picture(pf.frame, pf.timeline.empty() ? nullptr : &snap, look(), window(), req.w, req.h),
+                     req.w, req.h, 1))
+        fprintf(stderr, "indy89: cannot write %s\n", req.path.c_str());
+    }
+    {
+      std::lock_guard lock(shot_mutex_);
+      shot_req_.pending = false;
+    }
+    shot_cv_.notify_all();
+    return true;
+  }
+
+  double display_refresh_rate() const {
+    if (!win_) return 60.0;
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(win_);
+    const SDL_DisplayMode* mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+    if (!mode || mode->refresh_rate <= 0) return 60.0;
+    return std::clamp(double(mode->refresh_rate), 30.0, 240.0);
+  }
+#endif
+
+  void send_key(uint8_t rawkey, bool down) {
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) { push_emu_cmd({EmuCmd::Kind::Key, rawkey, down ? 1 : 0}); return; }
+#endif
+    m_.key(rawkey, down);
+  }
+  void send_mouse_move(int dx, int dy) {
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) { push_emu_cmd({EmuCmd::Kind::MouseMove, dx, dy}); return; }
+#endif
+    m_.mouse_move(dx, dy);
+  }
+  void send_mouse_button(int button, bool down) {
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) { push_emu_cmd({EmuCmd::Kind::MouseButton, button, down ? 1 : 0}); return; }
+#endif
+    m_.mouse_button(button, down);
+  }
+  void send_joystick(bool up, bool down, bool left, bool right, bool fire) {
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) { push_emu_cmd({EmuCmd::Kind::Joystick, up, down, left, right, fire}); return; }
+#endif
+    m_.joystick(up, down, left, right, fire);
+  }
+  void send_controls(float steer, float throttle, float brake) {
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) {
+      ctrl_steer_.store(steer);
+      ctrl_throttle_.store(throttle);
+      ctrl_brake_.store(brake);
+      ctrl_dirty_.store(true);
+      return;
+    }
+#endif
+    controls_.set(steer, throttle, brake);
+  }
+  void send_hold(bool on) {
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) {
+      ctrl_hold_.store(on);
+      ctrl_dirty_.store(true);
+      return;
+    }
+#endif
+    controls_.hold(on);
+  }
+  void send_linear(bool linear) {
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) {
+      ctrl_linear_.store(linear);
+      ctrl_dirty_.store(true);
+      return;
+    }
+#endif
+    controls_.set_linear(linear);
+  }
+  void send_show_pit_crew() {
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) { push_emu_cmd({EmuCmd::Kind::ShowPitCrew}); return; }
+#endif
+    controls_.show_pit_crew();
+  }
+  bool is_driving() const { return threaded_ ? ctrl_driving_.load() : controls_.driving(); }
+  int current_screen() const { return threaded_ ? ctrl_screen_.load() : controls_.screen(); }
+  bool is_in_pit_box() const { return threaded_ ? ctrl_in_pit_box_.load() : controls_.in_pit_box(); }
+
   void finish() {
     if (opt_.stats) print_stats();
     store_.update(m_.floppy, true);
@@ -393,47 +844,67 @@ private:
     const amiga::Machine::HostTime& t = m_.host_time();
     fprintf(stderr, "stats: %llu frames, %.2f s emulated, %.2f s wall (%.2fx)\n",
             (unsigned long long)frames, emu, wall, wall > 0 ? emu / wall : 0);
-    auto row = [&](const char* name, uint64_t ns) {
+    auto row = [&](const char* name, uint64_t ns, uint64_t count) {
       const double ms = double(ns) / 1e6;
-      fprintf(stderr, "  %-12s %8.0f ms  %6.2f ms/frame\n", name, ms, frames ? ms / double(frames) : 0);
+      fprintf(stderr, "  %-12s %8.0f ms  %6.2f ms/frame\n", name, ms, count ? ms / double(count) : 0);
     };
-    row("cpu", t.cpu);
-    row("blitter", t.blit);
-    row("display", t.display);
-    row("disk", t.disk);
-    row("audio", t.audio);
-    row("hooks", t.hooks);
-    row("chip rest", t.rest);
-    row("scene", stat_scene_);
-    row("gl draw", stat_draw_);
-    row("gl swap", stat_swap_);
-    row("soft present", stat_soft_);
-    row("pace", stat_pace_);
-    const uint64_t accounted = t.cpu + t.blit + t.display + t.disk + t.audio + t.hooks + t.rest
-                             + stat_scene_ + stat_draw_ + stat_swap_ + stat_soft_ + stat_pace_;
-    row("unaccounted", uint64_t(std::max(0.0, wall * 1e9 - double(accounted))));
+    row("cpu", t.cpu, frames);
+    row("blitter", t.blit, frames);
+    row("display", t.display, frames);
+    row("disk", t.disk, frames);
+    row("audio", t.audio, frames);
+    row("hooks", t.hooks, frames);
+    row("chip rest", t.rest, frames);
+    row("scene", stat_scene_, frames);
+    if (threaded_) {
+      row("publish", stat_publish_, frames);
+      row("pace", stat_pace_, frames);
+      const uint64_t accounted = t.cpu + t.blit + t.display + t.disk + t.audio + t.hooks + t.rest
+                               + stat_scene_ + stat_publish_ + stat_pace_;
+      row("unaccounted", uint64_t(std::max(0.0, wall * 1e9 - double(accounted))), frames);
+    } else {
+      row("gl draw", stat_draw_, frames);
+      row("gl swap", stat_swap_, frames);
+      row("soft present", stat_soft_, frames);
+      row("pace", stat_pace_, frames);
+      const uint64_t accounted = t.cpu + t.blit + t.display + t.disk + t.audio + t.hooks + t.rest
+                               + stat_scene_ + stat_draw_ + stat_swap_ + stat_soft_ + stat_pace_;
+      row("unaccounted", uint64_t(std::max(0.0, wall * 1e9 - double(accounted))), frames);
+    }
     fprintf(stderr, "  blits %llu, words %llu; disk words %llu\n",
             (unsigned long long)t.blits, (unsigned long long)t.blit_words, (unsigned long long)t.disk_words);
+    if (threaded_) {
+      const double rfps = wall > 0 ? double(stat_render_frames_) / wall : 0;
+      fprintf(stderr, "render: %llu frames (%.1f fps)\n", (unsigned long long)stat_render_frames_, rfps);
+      row("gl draw", stat_draw_, stat_render_frames_);
+      row("gl swap", stat_swap_, stat_render_frames_);
+    }
   }
 
   void begin_skip() {
-    skipping_ = true;
+    skipping_.store(true);
     m_.set_disk_speed(100);
     m_.set_cpu_speed(1);  // less work for the host
   }
 
   void end_skip() {
-    skipping_ = false;
+    skipping_.store(false);
     m_.set_disk_speed(opt_.machine.disk_speed);
-    apply_settings();
+    if (threaded_) {
+      m_.set_cpu_speed(want_cpu_speed_.load());
+      controls_.set_sensitivity(want_sens_.load());
+      controls_.set_linear(want_linear_.load());
+    } else {
+      apply_settings();
+    }
     store_.update(m_.floppy);
     next_frame_ = SDL_GetPerformanceCounter();
   }
 
   // One emulated frame, or a slice of --skip-intro. False when it is time to stop.
   bool tick() {
-    if (quit_ || m_.halted()) return false;
-    if (skipping_) return tick_skip();
+    if (quit_.load() || m_.halted()) return false;
+    if (skipping_.load()) return tick_skip();
 #ifdef __EMSCRIPTEN__
     // Once per screen refresh. Skip the call until the Amiga's next frame is due.
     if (!(menu_.open() && !opt_.headless) && next_frame_ != 0) {
@@ -443,7 +914,7 @@ private:
 #endif
     run_script();
     if (!opt_.headless) poll_events();
-    if (quit_) return false;
+    if (quit_.load()) return false;
     if (menu_.open() && !opt_.headless) {  // the game waits
       if (!vr_picture(0)) {
         present();
@@ -477,22 +948,28 @@ private:
 #else
     const double budget = 1e9;
 #endif
-    while (!quit_ && !m_.halted()) {
-      if (!opt_.headless) {
+    while (!quit_.load() && !m_.halted()) {
+      if (!threaded_ && !opt_.headless) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-          quit_ |= e.type == SDL_EVENT_QUIT;
+          if (e.type == SDL_EVENT_QUIT) quit_.store(true);
           device_event(e);  // the ones that are there from the start are announced now
         }
       }
-      if (quit_) return false;
+      if (quit_.load()) return false;
       if (scene_) scene_->update();
       if (!intro_.step(m_)) {
         end_skip();
         return !m_.halted();
       }
       m_.run_frame();
-      if (!opt_.headless && m_.frame_count() % 60 == 0 && !vr_picture(0)) present();
+      if (!opt_.headless && m_.frame_count() % 60 == 0) {
+#ifndef __EMSCRIPTEN__
+        if (threaded_) publish_frame(false);
+        else
+#endif
+        if (!vr_picture(0)) present();
+      }
       if (double(SDL_GetPerformanceCounter() - start) / freq > budget) return true;
     }
     return false;
@@ -503,16 +980,27 @@ public:
   int audio_rate() const override { return AUDIO_RATE; }
 
   void frame(const uint32_t*, const int16_t* audio, size_t n) override {
-    if (skipping_) return;
+    if (skipping_.load()) return;
     wav_.add(audio, n);
+    bool cockpit = true;
     if (scene_) {
       if (const game::Scene* s = gl::displayed_scene(m_, *scene_)) {
         timeline_.show(s->snapshot);
-        if (!s->snapshot->cockpit) head_.center();
+        cockpit = s->snapshot->cockpit;
+        if (!cockpit && !threaded_) head_.center();
       }
       timeline_.advance(1 / m_.frames_per_second());
     }
     if (opt_.headless) return;
+#ifndef __EMSCRIPTEN__
+    if (threaded_) {
+      publish_frame(cockpit);
+      const uint64_t t = opt_.stats ? mono_ns() : 0;
+      pace(audio, n);
+      if (opt_.stats) stat_pace_ += mono_ns() - t;
+      return;
+    }
+#endif
     if (!vr_) present();
     const uint64_t t = opt_.stats ? mono_ns() : 0;
     pace(audio, n);
@@ -528,6 +1016,27 @@ private:
     return std::clamp(int(mode->refresh_rate / m_.frames_per_second() + 0.1), 1, 4);
   }
 
+  void present_frame(const PublishedFrame& pf, double ahead = 0) {
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(win_, &w, &h);
+    if (opt_.stats && !stat_size_) {
+      stat_size_ = true;
+      fprintf(stderr, "stats: opengl picture %dx%d, msaa %d\n", w, h, opt_.msaa);
+    }
+    gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
+    const game::Snapshot now = pf.timeline.at(settings_.smooth, ahead);
+    const uint64_t t0 = opt_.stats ? mono_ns() : 0;
+    gl_->draw(pf.frame, settings_.new_view && !pf.timeline.empty() ? &now : nullptr, look(), window(ahead), w, h);
+    const uint64_t t1 = opt_.stats ? mono_ns() : 0;
+    SDL_GL_SwapWindow(win_);
+    if (opt_.stats) {
+      const uint64_t t2 = mono_ns();
+      stat_draw_ += t1 - t0;
+      stat_swap_ += t2 - t1;
+      ++stat_render_frames_;
+    }
+  }
+
   // `ahead`: seconds after the emulated frame, for faster displays.
   void present(double ahead = 0) {
     if (gl_) {
@@ -537,10 +1046,11 @@ private:
         stat_size_ = true;
         fprintf(stderr, "stats: opengl picture %dx%d, msaa %d\n", w, h, opt_.msaa);
       }
+      capture_frame(m_, *scene_, scratch_frame_);
       gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
       const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
       const uint64_t t0 = opt_.stats ? mono_ns() : 0;
-      gl_->draw(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look(), window(ahead), w, h);
+      gl_->draw(scratch_frame_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look(), window(ahead), w, h);
       const uint64_t t1 = opt_.stats ? mono_ns() : 0;
       SDL_GL_SwapWindow(win_);
       if (opt_.stats) {
@@ -565,6 +1075,25 @@ private:
 
   // In the headset, with the middle of an eye's picture in the window. Waits
   // until the headset wants a picture. False if it is not in use.
+  bool vr_picture(const PublishedFrame& pf, double ahead) {
+    if (!vr_) return false;
+    gl::Eye eyes[2];
+    switch (vr_->begin_frame(eyes)) {
+      case gl::Vr::Step::Idle: return false;
+      case gl::Vr::Step::Skip: return true;
+      case gl::Vr::Step::Render: break;
+    }
+    prepare_eyes(pf, ahead);
+    for (int i = 1; i >= 0; --i) vr_->submit(i, gl_->draw_eye(eyes[i], look(), room(), vr_->width(), vr_->height()));
+    vr_->end_frame();
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(win_, &w, &h);
+    gl_->mirror(w, h);
+    SDL_GL_SwapWindow(win_);
+    if (opt_.stats) ++stat_render_frames_;
+    return true;
+  }
+
   bool vr_picture(double ahead) {
     if (!vr_) return false;
     gl::Eye eyes[2];
@@ -583,10 +1112,17 @@ private:
     return true;
   }
 
+  void prepare_eyes(const PublishedFrame& pf, double ahead) {
+    gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
+    const game::Snapshot now = pf.timeline.at(settings_.smooth, ahead);
+    gl_->prepare(pf.frame, settings_.new_view && !pf.timeline.empty() ? &now : nullptr, look());
+  }
+
   void prepare_eyes(double ahead) {
+    capture_frame(m_, *scene_, scratch_frame_);
     gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
     const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
-    gl_->prepare(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look());
+    gl_->prepare(scratch_frame_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look());
   }
 
   gl::Window window(double ahead = 0) const {
@@ -597,6 +1133,19 @@ private:
   gl::Room room() const { return {float(settings_.vr_distance) / 100, settings_.vr_car != 0, settings_.vr_level != 0, settings_.vr_mirrors != 0}; }
 
   // Both eyes of a headset that is turned by some degrees, side by side.
+  bool write_eyes(const PublishedFrame& pf, const std::string& path, float yaw, float pitch, float roll) {
+    constexpr int SIZE = 800;
+    prepare_eyes(pf, 0);
+    std::vector<uint32_t> both(size_t(2 * SIZE * SIZE));
+    for (int i = 0; i < 2; ++i) {
+      const gl::Eye eye = gl::turned_eye(yaw * game::PI / 180, pitch * game::PI / 180, roll * game::PI / 180, (float(i) - 0.5f) * 0.064f);
+      gl_->draw_eye(eye, look(), room(), SIZE, SIZE);
+      const std::vector<uint32_t> one = gl_->read();
+      for (int y = 0; y < SIZE; ++y) std::copy_n(&one[size_t(y * SIZE)], SIZE, &both[size_t((2 * y + i) * SIZE)]);
+    }
+    return write_ppm(path, both, 2 * SIZE, SIZE, 1);
+  }
+
   bool write_eyes(const std::string& path, float yaw, float pitch, float roll) {
     constexpr int SIZE = 800;
     prepare_eyes(0);
@@ -618,9 +1167,26 @@ private:
 
   void apply_settings() {
     head_.set_mode(Head::Mode(settings_.look));
-    m_.set_cpu_speed(settings_.cpu_speed);
-    controls_.set_sensitivity(float(settings_.steering) / 100);
-    controls_.set_linear(settings_.steer_response == int(pad::Response::Linear));
+    const int speed = settings_.cpu_speed;
+    const float sens = float(settings_.steering) / 100;
+    const bool linear = settings_.steer_response == int(pad::Response::Linear);
+    want_cpu_speed_.store(speed);
+    want_sens_.store(sens);
+    want_linear_.store(linear);
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) {
+      EmuCmd cmd;
+      cmd.kind = EmuCmd::Kind::ApplySettings;
+      cmd.a = speed;
+      cmd.b = linear ? 1 : 0;
+      cmd.sens = sens;
+      push_emu_cmd(cmd);
+      return;
+    }
+#endif
+    m_.set_cpu_speed(speed);
+    controls_.set_sensitivity(sens);
+    controls_.set_linear(linear);
   }
 
   void save_settings() {
@@ -679,6 +1245,15 @@ private:
   }
 
   void open_menu() {
+#ifndef __EMSCRIPTEN__
+    if (threaded_) {
+      set_emu_paused(true);
+      emu_was_paused_ = true;
+      std::lock_guard lock(cmd_mutex_);
+      emu_cmds_.clear();
+      ctrl_dirty_.store(false);
+    }
+#endif
     if (!opt_.headless) {
       release_all();
       m_.joystick(false, false, false, false, false);
@@ -1202,8 +1777,18 @@ private:
     if (!error.empty()) return error;
     if (scene_) scene_->reset();
     timeline_.clear();
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) {
+      clear_held_.store(true);
+      publish_frame(false);
+      return "";
+    }
+#endif
     head_.center();
     for (bool& held : held_) held = false;
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && scene_) publish_frame(false);
+#endif
     return "";
   }
 
@@ -1241,6 +1826,16 @@ private:
     // Asyncify and would instrument the whole interpreter.
     return;
 #endif
+    if (threaded_) {
+      now = SDL_GetPerformanceCounter();
+      const double wait = double(Sint64(next_frame_ - now)) / freq;
+      if (wait > 0) {
+        std::unique_lock lock(emu_mutex_);
+        emu_cv_.wait_for(lock, std::chrono::nanoseconds(int64_t(wait * 1e9)),
+                         [&] { return emu_paused_ || quit_.load(); });
+      }
+      return;
+    }
     if (vr_ && vr_pace(length)) return;
     const int pictures = gl_ && settings_.smooth && settings_.new_view && !timeline_.empty() ? pictures_per_frame() : 1;
     const Uint64 due = next_frame_;
@@ -1269,17 +1864,19 @@ private:
     grab_ = on;
     SDL_SetWindowRelativeMouseMode(win_, on);
     SDL_SetWindowTitle(win_, on ? (std::string(TITLE) + "  [F12: menu, releases the mouse]").c_str() : TITLE);
-    if (!on) { m_.mouse_button(0, false); m_.mouse_button(1, false); }
+    if (!on) { send_mouse_button(0, false); send_mouse_button(1, false); }
   }
 
-  void poll_events() {
+  bool poll_events() {
     // Ending capture latches the d-pad instead of treating a direction that
     // is still held (the one just assigned) as a new press.
     const bool was_capturing = capturing_;
+    bool had_event = false;
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+      had_event = true;
       switch (e.type) {
-        case SDL_EVENT_QUIT: quit_ = true; break;
+        case SDL_EVENT_QUIT: quit_.store(true); break;
         case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
           bool down = e.key.down;
           SDL_Scancode sc = e.key.scancode;
@@ -1306,7 +1903,7 @@ private:
             break;
           } else if (int code = amiga_rawkey(sc); code >= 0 && held_[sc] != down) {
             held_[sc] = down;
-            m_.key(uint8_t(code), down);
+            send_key(uint8_t(code), down);
           }
           break;
         }
@@ -1316,8 +1913,8 @@ private:
           if (menu_.open()) break;
           bool down = e.button.down;
           if (!grab_) { if (down && e.button.button == SDL_BUTTON_LEFT) set_grab(true); break; }
-          if (e.button.button == SDL_BUTTON_LEFT) m_.mouse_button(0, down);
-          if (e.button.button == SDL_BUTTON_RIGHT) m_.mouse_button(1, down);
+          if (e.button.button == SDL_BUTTON_LEFT) send_mouse_button(0, down);
+          if (e.button.button == SDL_BUTTON_RIGHT) send_mouse_button(1, down);
           break;
         }
         case SDL_EVENT_GAMEPAD_ADDED: case SDL_EVENT_GAMEPAD_REMOVED:
@@ -1343,9 +1940,10 @@ private:
       if (capture_layout_) poll_layout_capture();
       else poll_capture();
     }
-    if (capturing_) return;
+    if (capturing_) return had_event;
     if (was_capturing) latch_dpad();
     else if (pad_ || joy_) poll_pad();
+    return had_event;
   }
 
   void toggle_menu() {
@@ -1374,7 +1972,7 @@ private:
       if (sc == SDL_SCANCODE_UNKNOWN) continue;
       if (int code = amiga_rawkey(sc); code >= 0 && held_[sc]) {
         held_[sc] = false;
-        m_.key(uint8_t(code), false);
+        send_key(uint8_t(code), false);
       }
     }
   }
@@ -1402,9 +2000,9 @@ private:
     std::fill_n(hat_state_, 4, 0);
     dpad_ = pad::four_way(script_dpad_);
     pedal_axis_[0] = pedal_axis_[1] = -1;
-    m_.joystick(false, false, false, false, false);
-    controls_.set(0, 0, 0);
-    controls_.hold(false);
+    send_joystick(false, false, false, false, false);
+    send_controls(0, 0, 0);
+    send_hold(false);
     head_.stick(0, 0);
   }
 
@@ -1639,7 +2237,7 @@ private:
       if (!menu_.open()) pad_wait_ = true;
       return;
     }
-    if (!controls_.driving()) return;
+    if (!is_driving()) return;
     const pad::Act act = current_layout().button[int(b)];
     if (!pad::is_tap(act)) return;
     if (pad::repeats(act)) pad_adjust_at_ = SDL_GetTicks() + 400;
@@ -1677,27 +2275,28 @@ private:
       pad_keys_[b] = SDL_SCANCODE_UNKNOWN;
       if (int code = amiga_rawkey(sc); code >= 0 && held_[sc]) {
         held_[sc] = false;
-        m_.key(uint8_t(code), false);
+        send_key(uint8_t(code), false);
       }
       return;
     }
     const pad::Act act = current_layout().button[int(b)];
-    if (controls_.driving() && pad::is_tap(act)) {
+    const bool driving = is_driving();
+    if (driving && pad::is_tap(act)) {
       if (pad::repeats(act)) pad_adjust_at_ = SDL_GetTicks() + 400;
       apply_tap(act);
       return;
     }
     if (act == pad::Act::LookClick) { head_.click(); return; }
-    if (controls_.driving() && (act == pad::Act::FullThrottle || act == pad::Act::FullBrake)) return;
+    if (driving && (act == pad::Act::FullThrottle || act == pad::Act::FullBrake)) return;
     SDL_Scancode sc = SDL_SCANCODE_UNKNOWN;
     if (act == pad::Act::GameMenu) sc = SDL_SCANCODE_ESCAPE;
     else if (act == pad::Act::Confirm) sc = SDL_SCANCODE_RETURN;
-    else if (act == pad::Act::Cruise) sc = controls_.driving() ? SDL_SCANCODE_C : SDL_SCANCODE_SPACE;
+    else if (act == pad::Act::Cruise) sc = driving ? SDL_SCANCODE_C : SDL_SCANCODE_SPACE;
     else return;
     pad_keys_[b] = sc;
     if (int code = amiga_rawkey(sc); code >= 0 && !held_[sc]) {
       held_[sc] = true;
-      m_.key(uint8_t(code), true);
+      send_key(uint8_t(code), true);
     }
   }
 
@@ -1716,16 +2315,16 @@ private:
     switch (act) {
       case pad::Act::PrevScreen:
       case pad::Act::NextScreen: {
-        const int count = game::Controls::PIT_CREW + controls_.in_pit_box();
+        const int count = game::Controls::PIT_CREW + is_in_pit_box();
         const int step = act == pad::Act::PrevScreen ? count - 1 : 1;
-        const int at = (std::max(controls_.screen(), 0) + step) % count;
-        if (at == game::Controls::PIT_CREW) controls_.show_pit_crew();
+        const int at = (std::max(current_screen(), 0) + step) % count;
+        if (at == game::Controls::PIT_CREW) send_show_pit_crew();
         else tap(SDL_Scancode(SDL_SCANCODE_F1 + at));
         return;
       }
       case pad::Act::Raise:
       case pad::Act::Lower: {
-        const bool increase = (act == pad::Act::Raise) != increase_moves_down(controls_.screen());
+        const bool increase = (act == pad::Act::Raise) != increase_moves_down(current_screen());
         tap(increase ? SDL_SCANCODE_PERIOD : SDL_SCANCODE_COMMA);
         return;
       }
@@ -1738,8 +2337,16 @@ private:
   // Tab with Shift held moves to the previous item. Shift goes out first, and
   // stays down until after Tab, because the keyboard sends one code at a time.
   void tap_prev_item() {
-    if (!held_[SDL_SCANCODE_LSHIFT] && !held_[SDL_SCANCODE_RSHIFT]) {
-      const uint8_t shift = uint8_t(amiga_rawkey(SDL_SCANCODE_LSHIFT));
+    const bool shift_held = held_[SDL_SCANCODE_LSHIFT] || held_[SDL_SCANCODE_RSHIFT];
+    const uint8_t shift = uint8_t(amiga_rawkey(SDL_SCANCODE_LSHIFT));
+    const uint8_t tab = uint8_t(amiga_rawkey(SDL_SCANCODE_TAB));
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) {
+      push_emu_cmd({EmuCmd::Kind::TapPrevItem, shift_held ? 1 : 0, shift, tab});
+      return;
+    }
+#endif
+    if (!shift_held) {
       m_.key(shift, true);
       releases_.push_back({m_.frame_count() + 4, shift});
     }
@@ -1748,6 +2355,12 @@ private:
 
   void tap(SDL_Scancode sc, int frames = 3) {
     const uint8_t code = uint8_t(amiga_rawkey(sc));
+#ifndef __EMSCRIPTEN__
+    if (threaded_ && !emu_was_paused_) {
+      push_emu_cmd({EmuCmd::Kind::Tap, code, frames});
+      return;
+    }
+#endif
     m_.key(code, true);
     releases_.push_back({m_.frame_count() + uint64_t(frames), code});
   }
@@ -1789,8 +2402,9 @@ private:
   void poll_pad() {
     const bool linear = pad::linear_steering(pad::Response(settings_.steer_response), wheel_);
     const pad::Layout lay = current_layout();
-    controls_.set_linear(linear);
-    controls_.hold(wheel_ && controls_.driving() && !menu_.open());
+    const bool driving = is_driving();
+    send_linear(linear);
+    send_hold(wheel_ && driving && !menu_.open());
     apply_dpad(dpad_state());
 
     // Menus keep the left stick, whatever steering was bound to.
@@ -1806,6 +2420,7 @@ private:
         pad_repeat_ = now + (dir != pad_dir_ ? 400 : 120);
         constexpr Menu::Key KEYS[] = {Menu::Key::Up, Menu::Key::Down, Menu::Key::Left, Menu::Key::Right};
         menu_.key(KEYS[dir - 1]);
+        menu_dirty_ = true;
       }
       pad_dir_ = dir;
       return;
@@ -1819,7 +2434,7 @@ private:
       if (fire || second) use_fire = use_second = false;
       else pad_wait_ = false;
     }
-    if (controls_.driving()) {
+    if (driving) {
       float throttle = 0, brake = 0;
       if (pad_) {
         throttle = gamepad_pedal(lay.throttle);
@@ -1837,8 +2452,8 @@ private:
       if (act_held(lay, pad::Act::FullBrake, skip_south, skip_east)) brake = 1;
       const int steer_raw = pad_ ? gamepad_raw(lay.steer) : x;
       const float steer = wheel_ ? pad::wheel_axis(steer_raw, !linear) : pad::gamepad_stick(steer_raw, !linear);
-      controls_.set(steer, throttle, brake);
-      m_.joystick(false, false, false, false, false);
+      send_controls(steer, throttle, brake);
+      send_joystick(false, false, false, false, false);
       if (const Uint64 now = SDL_GetTicks(); now >= pad_adjust_at_) {
         for (int i = 0; i < pad::BUTTON_COUNT; ++i) {
           const pad::Act act = lay.button[i];
@@ -1850,10 +2465,10 @@ private:
       }
       return;
     }
-    controls_.set(0, 0, 0);
+    send_controls(0, 0, 0);
     const int jx = wheel_ ? 0 : x, jy = wheel_ ? 0 : y;
-    m_.joystick(dpad_.up || jy < -DEAD, dpad_.down || jy > DEAD, dpad_.left || jx < -DEAD, dpad_.right || jx > DEAD,
-                use_fire || use_second);
+    send_joystick(dpad_.up || jy < -DEAD, dpad_.down || jy > DEAD, dpad_.left || jx < -DEAD, dpad_.right || jx > DEAD,
+                  use_fire || use_second);
   }
 
   // Window pixels to lores mouse counts, keeping the fraction.
@@ -1866,14 +2481,14 @@ private:
     int x = int(mouse_[0]), y = int(mouse_[1]);
     mouse_[0] -= x;
     mouse_[1] -= y;
-    m_.mouse_move(x, y);
+    send_mouse_move(x, y);
   }
 
   void release_all() {
     for (int sc = 0; sc < SDL_SCANCODE_COUNT; ++sc)
       if (held_[sc]) {
         held_[sc] = false;
-        m_.key(uint8_t(amiga_rawkey(SDL_Scancode(sc))), false);
+        send_key(uint8_t(amiga_rawkey(SDL_Scancode(sc))), false);
       }
     if (grab_) set_grab(false);
   }
@@ -1911,22 +2526,73 @@ private:
         for (size_t i = 1; i < e.args.size(); ++i)
           if (arg(i) == "smooth") smooth = true;
           else if (std::sscanf(arg(i).c_str(), "%dx%d", &w, &h) != 2 || std::min(w, h) < 4 || std::max(w, h) > 8192) { bad_script(e); return; }
+#ifndef __EMSCRIPTEN__
+        if (threaded_) {
+          publish_frame();
+          std::unique_lock lock(shot_mutex_);
+          shot_req_ = {arg(0), w, h, smooth, false, 0, 0, 0, true};
+          mailbox_.wake();
+          shot_cv_.wait(lock, [&] { return !shot_req_.pending || quit_.load(); });
+          continue;
+        }
+#endif
+        capture_frame(m_, *scene_, scratch_frame_);
         gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
         const game::Snapshot now = timeline_.at(smooth);
-        if (!write_ppm(arg(0), gl_->picture(m_, *scene_, timeline_.empty() ? nullptr : &now, look(), window(), w, h), w, h, 1))
+        if (!write_ppm(arg(0), gl_->picture(scratch_frame_, timeline_.empty() ? nullptr : &now, look(), window(), w, h), w, h, 1))
           fprintf(stderr, "indy89: cannot write %s\n", arg(0).c_str());
       } else if (e.cmd == "vrshot") {
         if (!gl_) { bad_script(e); return; }
         auto degrees = [&arg](size_t i) { return float(std::atof(arg(i).c_str())); };
+#ifndef __EMSCRIPTEN__
+        if (threaded_) {
+          publish_frame();
+          std::unique_lock lock(shot_mutex_);
+          shot_req_ = {arg(0), 0, 0, false, true, degrees(1), degrees(2), degrees(3), true};
+          mailbox_.wake();
+          shot_cv_.wait(lock, [&] { return !shot_req_.pending || quit_.load(); });
+          continue;
+        }
+#endif
         if (!write_eyes(arg(0), degrees(1), degrees(2), degrees(3))) fprintf(stderr, "indy89: cannot write %s\n", arg(0).c_str());
       } else if (e.cmd == "pad") {
         auto value = [&arg](size_t i) { return float(std::atof(arg(i).c_str())); };
         controls_.set(value(0), value(1), value(2));
       } else if (e.cmd == "look") {
-        head_.stick(float(std::atof(arg(0).c_str())), float(std::atof(arg(1).c_str())));
+        const float lx = float(std::atof(arg(0).c_str())), ly = float(std::atof(arg(1).c_str()));
+#ifndef __EMSCRIPTEN__
+        if (threaded_) {
+          MainCmd cmd;
+          cmd.kind = MainCmd::Kind::Look;
+          cmd.x = lx;
+          cmd.y = ly;
+          push_main_cmd(std::move(cmd));
+          continue;
+        }
+#endif
+        head_.stick(lx, ly);
       } else if (e.cmd == "button") {
         const SDL_GamepadButton b = SDL_GetGamepadButtonFromString(arg(0).c_str());
         if (b == SDL_GAMEPAD_BUTTON_INVALID) { bad_script(e); return; }
+#ifndef __EMSCRIPTEN__
+        if (threaded_) {
+          if (arg(1) != "up") {
+            MainCmd cmd;
+            cmd.kind = MainCmd::Kind::Button;
+            cmd.a = int(b);
+            cmd.b = true;
+            push_main_cmd(std::move(cmd));
+          }
+          if (arg(1) != "down") {
+            MainCmd cmd;
+            cmd.kind = MainCmd::Kind::Button;
+            cmd.a = int(b);
+            cmd.b = false;
+            push_main_cmd(std::move(cmd));
+          }
+          continue;
+        }
+#endif
         if (arg(1) != "up") script_button(b, true);
         if (arg(1) != "down") script_button(b, false);
       } else if (e.cmd == "save" || e.cmd == "load") {
@@ -1934,14 +2600,54 @@ private:
         if (!error.empty()) { fprintf(stderr, "indy89: %s\n", error.c_str()); bad_script(e); return; }
       } else if (e.cmd == "menu") {
         Menu::Key k;
-        if (arg(0) == "toggle") toggle_menu();
-        else if (menu_key(SDL_GetScancodeFromName(arg(0).c_str()), k)) menu_.key(k);
-        else { bad_script(e); return; }
+        if (arg(0) == "toggle") {
+#ifndef __EMSCRIPTEN__
+          if (threaded_) {
+            MainCmd cmd;
+            cmd.kind = MainCmd::Kind::MenuToggle;
+            push_main_cmd(std::move(cmd));
+            continue;
+          }
+#endif
+          toggle_menu();
+        } else if (menu_key(SDL_GetScancodeFromName(arg(0).c_str()), k)) {
+#ifndef __EMSCRIPTEN__
+          if (threaded_) {
+            MainCmd cmd;
+            cmd.kind = MainCmd::Kind::MenuKey;
+            cmd.a = int(k);
+            push_main_cmd(std::move(cmd));
+            continue;
+          }
+#endif
+          menu_.key(k);
+        } else { bad_script(e); return; }
       } else if (e.cmd == "set") {
         bool known = false;
+        const std::string k = arg(0);
+        const int raw_val = num(1);
+#ifndef __EMSCRIPTEN__
+        if (threaded_) {
+          int clamped = raw_val;
+          Settings probe;
+          probe.each([&](const char* key, int&, int least, int most) {
+            if (k == key) { clamped = std::clamp(raw_val, least, most); known = true; }
+          });
+          if (!known) { bad_script(e); return; }
+          if (k == "cpu_speed") { want_cpu_speed_.store(clamped); m_.set_cpu_speed(clamped); }
+          else if (k == "steering") { want_sens_.store(float(clamped) / 100); controls_.set_sensitivity(float(clamped) / 100); }
+          else if (k == "steer_response") { want_linear_.store(clamped == int(pad::Response::Linear)); controls_.set_linear(want_linear_.load()); }
+          MainCmd cmd;
+          cmd.kind = MainCmd::Kind::Set;
+          cmd.text = k;
+          cmd.a = clamped;
+          push_main_cmd(std::move(cmd));
+          continue;
+        }
+#endif
         settings_.each([&](const char* key, int& value, int least, int most) {
-          if (arg(0) != key) return;
-          value = std::clamp(num(1), least, most);
+          if (k != key) return;
+          value = std::clamp(raw_val, least, most);
           known = true;
         });
         if (!known) { bad_script(e); return; }
@@ -1958,7 +2664,7 @@ private:
           m_.profile.reset();
         }
       } else if (e.cmd == "quit") {
-        quit_ = true;
+        quit_.store(true);
       } else {
         bad_script(e);
       }
@@ -1967,7 +2673,7 @@ private:
 
   void bad_script(const ScriptEvent& e) {
     fprintf(stderr, "indy89: bad script event: %s %s\n", e.cmd.c_str(), e.args.empty() ? "" : e.args[0].c_str());
-    quit_ = true;
+    quit_.store(true);
   }
 
   const Options& opt_;
@@ -1989,9 +2695,36 @@ private:
   std::unique_ptr<gl::Renderer> gl_;
   std::unique_ptr<gl::Vr> vr_;
   game::Timeline timeline_;
-  bool skipping_ = false;
-  uint64_t stat_start_ = 0, stat_scene_ = 0, stat_draw_ = 0, stat_swap_ = 0, stat_soft_ = 0, stat_pace_ = 0;
+  gl::Frame scratch_frame_;
+  std::atomic<bool> skipping_{false};
+  bool threaded_ = false;
+  bool menu_dirty_ = true;
+  bool emu_was_paused_ = false;
+  uint64_t stat_start_ = 0, stat_scene_ = 0, stat_publish_ = 0, stat_draw_ = 0, stat_swap_ = 0, stat_soft_ = 0, stat_pace_ = 0;
+  uint64_t stat_render_frames_ = 0;
   bool stat_size_ = false;
+#ifndef __EMSCRIPTEN__
+  FrameMailbox mailbox_;
+  std::thread emu_thread_;
+  std::mutex emu_mutex_;
+  std::condition_variable emu_cv_;
+  bool emu_paused_ = false, emu_parked_ = false, emu_done_ = false;
+  std::mutex cmd_mutex_;
+  std::deque<EmuCmd> emu_cmds_;
+  std::mutex main_cmd_mutex_;
+  std::deque<MainCmd> main_cmds_;
+  std::mutex shot_mutex_;
+  std::condition_variable shot_cv_;
+  ShotRequest shot_req_;
+#endif
+  std::atomic<int> want_cpu_speed_{8};
+  std::atomic<float> want_sens_{1.0f};
+  std::atomic<bool> want_linear_{false};
+  std::atomic<float> ctrl_steer_{0}, ctrl_throttle_{0}, ctrl_brake_{0};
+  std::atomic<bool> ctrl_hold_{false}, ctrl_linear_{false}, ctrl_dirty_{false};
+  std::atomic<bool> ctrl_driving_{false}, ctrl_in_pit_box_{false};
+  std::atomic<int> ctrl_screen_{0};
+  std::atomic<bool> clear_held_{false};
   Intro intro_;
   bool use_gl_ = false;
   SDL_AudioStream* audio_ = nullptr;
@@ -2017,7 +2750,8 @@ private:
   Uint64 pad_repeat_ = 0, pad_adjust_at_ = 0;
   bool pad_wait_ = false;
   Uint64 next_frame_ = 0;
-  bool quit_ = false, grab_ = false;
+  std::atomic<bool> quit_{false};
+  bool grab_ = false;
   bool held_[SDL_SCANCODE_COUNT] = {};
   double mouse_[2] = {};
   WavWriter wav_;

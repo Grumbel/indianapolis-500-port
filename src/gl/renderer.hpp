@@ -13,10 +13,22 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace gl {
+
+// Everything the renderer reads from one emulated frame, safe to pass across threads.
+struct Frame {
+  std::vector<uint32_t> framebuffer;  // amiga::FB_W * amiga::FB_H
+  std::array<amiga::LineInfo, amiga::FB_H> lines{};
+  bool has_scene = false;
+  uint32_t scene_buffer = 0;
+  std::array<uint8_t, game::PLANE_BYTES> overlay{};
+  std::shared_ptr<const game::World> world;
+  uint64_t world_serial = 0;
+};
 
 struct Look {
   int haze = 1;  // 0 = off, 1 = light, 2 = strong
@@ -57,15 +69,13 @@ public:
 
   // Draws to the window of the given size. Without a snapshot the 3D view is
   // the original's, too, and the picture 4:3.
-  void draw(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
-            const Window& window, int w, int h);
+  void draw(const Frame& frame, const game::Snapshot* snapshot, Look look, const Window& window, int w, int h);
   // The same as XRGB pixels.
-  std::vector<uint32_t> picture(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot,
-                                Look look, const Window& window, int w, int h);
+  std::vector<uint32_t> picture(const Frame& frame, const game::Snapshot* snapshot, Look look, const Window& window, int w, int h);
 
   // For a headset: prepare() once per picture, then draw_eye() for each eye.
   // It returns the framebuffer with the w x h picture, valid until the next.
-  void prepare(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look);
+  void prepare(const Frame& frame, const game::Snapshot* snapshot, Look look);
   unsigned draw_eye(const Eye& eye, Look look, const Room& room, int w, int h);
   // The middle of the last picture, to fill the window.
   void mirror(int w, int h);
@@ -79,35 +89,54 @@ private:
   struct Target { unsigned fbo = 0, color = 0, depth = 0; };
   struct Range { int first = 0, count = 0; };
   struct Buffer { unsigned vao = 0, vbo = 0; };
+  struct Tex {
+    unsigned id = 0;
+    int w = 0, h = 0;
+  };
+  struct SceneUniforms {
+    int lighting = -1, eye = -1, right = -1, up = -1, forward = -1;
+    int edges = -1, pixel = -1, device_pixel = -1, nearest = -1;
+    int car_axes = -1, car_origin = -1, car_color = -1, car_shadow = -1;
+    int session = -1, rows = -1, zenith = -1, eye_height = -1;
+    int haze = -1, haze_distance = -1, light = -1, sharp_mirrors = -1, sun = -1;
+  };
+  struct PanelUniforms {
+    int eye = -1, right = -1, up = -1, forward = -1;
+    int edges = -1, panel = -1, panel_distance = -1, part = -1;
+    int picture = -1, premultiplied = -1;
+  };
 
   unsigned program(const char* vertex, const char* fragment);
+  SceneUniforms scene_uniforms(unsigned p) const;
   Buffer buffer();
   void resize(int w, int h);
-  // Renders to resolved_ at w_ x h_.
-  void render(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
-              const Window& window, int w, int h);
+  // Renders to resolved_ (or directly to framebuffer 0 when `to_screen` is true) at w_ x h_.
+  void render(const Frame& frame, const game::Snapshot* snapshot, Look look, const Window& window, int w, int h, bool to_screen);
   // The glass of the car in 3D, before begin_picture(). `real`: flat mirrors, for this eye.
   void prepare_mirrors(const View& view, const View& seat, Look look, bool real);
 
   // Looks through the glass: are the mirrors on the screen?
   // `width`: how much of the glass has to be free, lores pixels from the edge.
-  bool find_mirrors(const amiga::Machine& machine, const game::Scene& scene, int width) const;
+  bool find_mirrors(const Frame& frame, int width) const;
   void draw_mirror(const View& view, Look look, int x, int y, int w, int h, const View* seat = nullptr);  // with the own car
   // Both into mirrors_tex_.
   void draw_mirrors(const std::array<View, 2>& views, Look look, const View* seat = nullptr);
   void resize_mirrors(int w, int h);
   void begin_picture(int w, int h);  // clears multisampled_
-  void resolve();                    // copies it to resolved_ and goes on there
+  void resolve(unsigned target_fbo); // copies it to target_fbo and goes on there
+  void invalidate_depth(unsigned fbo);
+  void upload_tex(Tex& tex, int w, int h, const uint32_t* pixels);
   void draw_panel(const Eye& eye, unsigned tex, float distance, float left, float right, float top, float bottom,
                   std::array<float, 4> part = {0, 0, 1, 1});  // of the texture: left, top, right, bottom
   // The original's cockpit, continued to both sides of its screen.
   void upload_sides();
-  void upload_world(const game::SceneCapture& capture);
-  void upload_palette(const amiga::Machine& machine, const game::World& world);
+  void upload_world(const game::World& world, uint64_t serial);
+  void upload_palette(const std::array<amiga::LineInfo, amiga::FB_H>& lines, const game::World& world);
   void upload_moving(const game::Snapshot& snapshot);
   // Draws the scene to the current framebuffer, into the current viewport,
   // which is `width` pixels wide. With a seat, also draw the car's shadow.
-  void draw_scene(const View& view, Look look, int width, const View* seat);
+  void set_scene_uniforms(const SceneUniforms& u, const View& view, Look look, int width) const;
+  void draw_scene(const View& view, Look look, int width, const View* seat, float rows_scale, float rows_bias);
   // The player's car around `seat`, over everything. After draw_scene().
   void draw_own_car(const View& seat, Look look, bool aimed_mirrors);
 
@@ -118,7 +147,9 @@ private:
   Target mirrors_multisampled_, mirrors_resolved_;  // for headsets: both next to each other
   unsigned mirrors_tex_ = 0;
   int mirrors_w_ = 0, mirrors_h_ = 0;
-  unsigned scene_program_ = 0, screen_program_ = 0, panel_program_ = 0, empty_vao_ = 0;
+  unsigned scene_opaque_program_ = 0, scene_program_ = 0, screen_program_ = 0, panel_program_ = 0, empty_vao_ = 0;
+  SceneUniforms scene_opaque_u_, scene_u_;
+  PanelUniforms panel_u_;
   Buffer world_, moving_, car_, own_;
   Range sky_, ground_, banking_, markings_, solid_, lines_, trees_;       // in world_
   Range moving_solid_, smoke_;               // in moving_
@@ -131,10 +162,14 @@ private:
   uint8_t own_color_[2] = {};
   std::vector<game::Car> cars_;
   uint64_t world_serial_ = 0;
-  unsigned side_tex_[2] = {};  // left, right
-  unsigned screen_tex_ = 0, palette_tex_ = 0, crowd_tex_ = 0, menu_tex_ = 0;
+  Tex side_tex_[2];  // left, right
+  Tex screen_tex_, palette_tex_, menu_tex_;
+  unsigned crowd_tex_ = 0;
+  int crowd_w_ = 0, crowd_h_ = 0, crowd_layers_ = 0;
   uint32_t sky_color_ = 0;
   std::vector<uint32_t> crowd_palette_;
+  std::vector<uint32_t> palette_buf_, crowd_pixels_buf_, side_buf_;
+  std::vector<game::Vertex> moving_buf_;
   bool menu_ = false;
   bool in_mirrors_ = false, mirrors_ready_ = false;  // since prepare(): they are seen, and mirrors_tex_ is good for both eyes
   bool in_scene_ = false;  // since prepare(): there is a 3D view
@@ -144,5 +179,7 @@ private:
 
 // The scene that belongs to the picture now on display, or null.
 const game::Scene* displayed_scene(const amiga::Machine& machine, const game::SceneCapture& capture);
+// Copies what Renderer needs from the current emulated frame into `out`.
+void capture_frame(const amiga::Machine& machine, const game::SceneCapture& capture, Frame& out);
 
 }  // namespace gl

@@ -43,11 +43,11 @@ namespace {
   X(PFNGLLINKPROGRAMPROC, LinkProgram) X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, RenderbufferStorageMultisample) \
   X(PFNGLSHADERSOURCEPROC, ShaderSource) X(PFNGLUNIFORM1IPROC, Uniform1i) \
   X(PFNGLUNIFORM1FPROC, Uniform1f) X(PFNGLUNIFORM2FPROC, Uniform2f) X(PFNGLUNIFORM2UIPROC, Uniform2ui) X(PFNGLUNIFORMMATRIX3FVPROC, UniformMatrix3fv) X(PFNGLUNIFORM3FPROC, Uniform3f) X(PFNGLUNIFORM4FPROC, Uniform4f) \
-  X(PFNGLTEXIMAGE3DPROC, TexImage3D) X(PFNGLGENERATEMIPMAPPROC, GenerateMipmap) X(PFNGLUSEPROGRAMPROC, UseProgram) \
+  X(PFNGLTEXIMAGE3DPROC, TexImage3D) X(PFNGLTEXSUBIMAGE3DPROC, TexSubImage3D) X(PFNGLGENERATEMIPMAPPROC, GenerateMipmap) X(PFNGLUSEPROGRAMPROC, UseProgram) \
   X(PFNGLVERTEXATTRIBIPOINTERPROC, VertexAttribIPointer) X(PFNGLVERTEXATTRIBPOINTERPROC, VertexAttribPointer)
 #define GL_FUNCTIONS_1(X) \
   X(BindTexture) X(BlendFunc) X(Clear) X(ClearColor) X(GetFloatv) X(GetError) X(TexParameterf) X(ColorMask) X(DepthFunc) X(DepthMask) X(DeleteTextures) X(Disable) X(DrawArrays) X(Enable) \
-  X(GenTextures) X(GetIntegerv) X(PixelStorei) X(ReadPixels) X(Scissor) X(StencilFunc) X(StencilOp) X(TexImage2D) X(TexParameteri) X(Viewport)
+  X(GenTextures) X(GetIntegerv) X(PixelStorei) X(ReadPixels) X(Scissor) X(StencilFunc) X(StencilOp) X(TexImage2D) X(TexSubImage2D) X(TexParameteri) X(Viewport)
 
 struct Functions {
 #define X(type, name) type name = nullptr;
@@ -56,6 +56,8 @@ struct Functions {
 #define X(name) decltype(&::gl##name) name = nullptr;
   GL_FUNCTIONS_1(X)
 #undef X
+  // Optional on desktop GL < 4.3; core in OpenGL ES 3.0.
+  PFNGLINVALIDATEFRAMEBUFFERPROC InvalidateFramebuffer = nullptr;
   // Desktop GL takes a double. ES only has glClearDepthf.
 #ifdef INDY89_GLES
   void (*ClearDepthf)(float) = nullptr;
@@ -78,6 +80,7 @@ struct Functions {
     if (!(name = reinterpret_cast<decltype(name)>(SDL_GL_GetProcAddress("gl" #name)))) return "gl" #name;
     GL_FUNCTIONS_1(X)
 #undef X
+    InvalidateFramebuffer = reinterpret_cast<PFNGLINVALIDATEFRAMEBUFFERPROC>(SDL_GL_GetProcAddress("glInvalidateFramebuffer"));
 #ifdef INDY89_GLES
     if (!(ClearDepthf = reinterpret_cast<void (*)(float)>(SDL_GL_GetProcAddress("glClearDepthf")))) return "glClearDepthf";
 #else
@@ -180,6 +183,41 @@ void main() {
   gl_Position = visible ? vec4(t, p.z - 2.0 * nearest, p.z) : vec4(0.0, 0.0, -2.0, 1.0);
 })";
 
+const char* const SCENE_OPAQUE_FRAGMENT = R"(in vec3 v_view;
+in vec3 v_normal;
+flat in vec3 v_face;
+flat in uvec4 v_style;
+flat in float v_shade;
+uniform sampler2D palette;      // a row per screen line: the copper can change it
+uniform vec2 rows;              // screen lines per pixel, first; or 0 and a fixed one
+uniform vec3 zenith;            // the world's up direction in the view
+uniform float eye_height;
+uniform vec4 haze;              // color, amount far away
+uniform float haze_distance;
+uniform vec3 light;             // direction to the sun
+uniform float sun;              // its strength, relative to the light from everywhere
+uniform vec3 right, up, forward;
+out vec4 color;
+
+void main() {
+  int row = clamp(int(rows.y - gl_FragCoord.y * rows.x), 24, 147);  // the 3D view's, also around it
+  vec3 c = texelFetch(palette, ivec2(int(v_style.x), row), 0).rgb * v_shade;
+  if (dot(v_face, v_face) > 0.0) {
+    vec3 n = normalize(v_normal);
+    if (dot(v_face, right * v_view.x + up * v_view.y + forward * v_view.z) > 0.0) n = -n;
+    c *= (1.0 + dot(n, light) * sun) / (1.0 + light.z * sun);
+  }
+  if (haze.a > 0.0) {
+    float far = length(v_view), rise = dot(v_view, zenith) / far;
+    float mist = v_style.z == 2u
+        ? 1.0 - exp(-max(eye_height, 1.0) / max(-rise, 1e-6) / haze_distance)
+        : 1.0 - exp(-far / haze_distance);
+    c = mix(c, haze.rgb, mist * haze.a);
+  }
+  color = vec4(c, 1.0);
+  gl_FragDepth = gl_FragCoord.w;
+})";
+
 const char* const SCENE_FRAGMENT = R"(in vec3 v_view;
 in vec3 v_normal;
 flat in vec3 v_face;
@@ -239,13 +277,15 @@ void main() {
   float alpha = float(v_style.y) / 255.0 * (1.0 - v_uncovered * gl_FragCoord.w);
   float far = length(v_view), rise = dot(v_view, zenith) / far;
   uint surface = v_style.z;
-  float mist = 1.0 - exp(-far / haze_distance);
+  float mist = 0.0;
   if (surface == 1u) {
     // Practice leaves every stand plain. Qualifying keeps the nearer pattern.
     if (int(v_crowd) <= session) c = texture(crowd, vec3(v_uv, float(v_pattern))).rgb;
-  } else if (surface == 2u) mist = 1.0 - exp(-max(eye_height, 1.0) / max(-rise, 1e-6) / haze_distance);
-  else if (far > 5e4) mist = exp(-max(rise, 0.0) * 9.0);  // sky and clouds
+  } else if (surface == 2u) {
+    if (haze.a > 0.0) mist = 1.0 - exp(-max(eye_height, 1.0) / max(-rise, 1e-6) / haze_distance);
+  } else if (far > 5e4) mist = haze.a > 0.0 ? exp(-max(rise, 0.0) * 9.0) : 0.0;  // sky and clouds
   else if (surface == 4u && dot(v_uv, v_uv) > 1.0) discard;
+  if (surface != 2u && far <= 5e4 && haze.a > 0.0) mist = 1.0 - exp(-far / haze_distance);
   if (v_extra.y > 0.0) alpha *= smoothstep(v_extra.y, v_extra.y * 0.7, far);
   if (alpha <= 0.0) discard;
   c *= v_shade;
@@ -325,28 +365,33 @@ uint32_t rgb(uint16_t c) {
 
 // Pictures are kept as 0xAARRGGBB. Desktop GL uploads that with BGRA; ES and
 // WebGL only take RGBA bytes, so the red and blue bytes are exchanged.
-void upload_rgba(int w, int h, const uint32_t* pixels) {
+void upload_rgba(int w, int h, const uint32_t* pixels, bool sub = false) {
 #ifdef INDY89_GLES
-  std::vector<uint32_t> rgba;
+  thread_local std::vector<uint32_t> rgba;
   const void* data = nullptr;
   if (pixels) {
     rgba.assign(pixels, pixels + size_t(w) * size_t(h));
     for (uint32_t& c : rgba) c = (c & 0xFF00FF00u) | ((c & 0x00FF0000u) >> 16) | ((c & 0x000000FFu) << 16);
     data = rgba.data();
   }
-  f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+  if (sub) f.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, data);
+  else f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
 #else
-  f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+  if (sub) f.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+  else f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
 #endif
 }
 
-void upload_rgba_layers(int w, int h, int layers, const uint32_t* pixels) {
+void upload_rgba_layers(int w, int h, int layers, const uint32_t* pixels, bool sub = false) {
 #ifdef INDY89_GLES
-  std::vector<uint32_t> rgba(pixels, pixels + size_t(w) * size_t(h) * size_t(layers));
+  thread_local std::vector<uint32_t> rgba;
+  rgba.assign(pixels, pixels + size_t(w) * size_t(h) * size_t(layers));
   for (uint32_t& c : rgba) c = (c & 0xFF00FF00u) | ((c & 0x00FF0000u) >> 16) | ((c & 0x000000FFu) << 16);
-  f.TexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, w, h, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+  if (sub) f.TexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, 0, w, h, layers, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+  else f.TexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, w, h, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
 #else
-  f.TexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, w, h, layers, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+  if (sub) f.TexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, 0, w, h, layers, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+  else f.TexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, w, h, layers, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
 #endif
 }
 
@@ -375,6 +420,44 @@ unsigned Renderer::program(const char* vertex, const char* fragment) {
   return p;
 }
 
+Renderer::SceneUniforms Renderer::scene_uniforms(unsigned p) const {
+  auto at = [p](const char* name) { return f.GetUniformLocation(p, name); };
+  SceneUniforms u;
+  u.lighting = at("lighting");
+  u.eye = at("eye");
+  u.right = at("right");
+  u.up = at("up");
+  u.forward = at("forward");
+  u.edges = at("edges");
+  u.pixel = at("pixel");
+  u.device_pixel = at("device_pixel");
+  u.nearest = at("nearest");
+  u.car_axes = at("car_axes");
+  u.car_origin = at("car_origin");
+  u.car_color = at("car_color");
+  u.car_shadow = at("car_shadow");
+  u.session = at("session");
+  u.rows = at("rows");
+  u.zenith = at("zenith");
+  u.eye_height = at("eye_height");
+  u.haze = at("haze");
+  u.haze_distance = at("haze_distance");
+  u.light = at("light");
+  u.sharp_mirrors = at("sharp_mirrors");
+  u.sun = at("sun");
+  return u;
+}
+
+void Renderer::upload_tex(Tex& tex, int w, int h, const uint32_t* pixels) {
+  f.BindTexture(GL_TEXTURE_2D, tex.id);
+  const bool sub = pixels && tex.w == w && tex.h == h;
+  if (!sub) {
+    tex.w = w;
+    tex.h = h;
+  }
+  upload_rgba(w, h, pixels, sub);
+}
+
 Renderer::Renderer(int samples) : samples_(samples) {
   if (const char* missing = f.load()) {
     error_ = std::string("no ") + missing;
@@ -384,24 +467,42 @@ Renderer::Renderer(int samples) : samples_(samples) {
   f.GetIntegerv(GL_MAX_SAMPLES, &most);
   samples_ = std::clamp(samples, 1, std::max(most, 1));
 
+  scene_opaque_program_ = program(SCENE_VERTEX, SCENE_OPAQUE_FRAGMENT);
   scene_program_ = program(SCENE_VERTEX, SCENE_FRAGMENT);
   screen_program_ = program(SCREEN_VERTEX, SCREEN_FRAGMENT);
   panel_program_ = program(PANEL_VERTEX, PANEL_FRAGMENT);
   if (!ok()) return;
+  f.UseProgram(scene_opaque_program_);
+  f.Uniform1i(f.GetUniformLocation(scene_opaque_program_, "palette"), 1);
+  scene_opaque_u_ = scene_uniforms(scene_opaque_program_);
   f.UseProgram(scene_program_);
   f.Uniform1i(f.GetUniformLocation(scene_program_, "palette"), 1);
   f.Uniform1i(f.GetUniformLocation(scene_program_, "crowd"), 2);
   f.Uniform1i(f.GetUniformLocation(scene_program_, "screen"), 0);
   f.Uniform1i(f.GetUniformLocation(scene_program_, "mirrors"), 3);
+  scene_u_ = scene_uniforms(scene_program_);
   f.UseProgram(screen_program_);
   f.Uniform1i(f.GetUniformLocation(screen_program_, "screen"), 0);
   f.UseProgram(panel_program_);
   f.Uniform1i(f.GetUniformLocation(panel_program_, "screen"), 0);
+  {
+    auto at = [this](const char* name) { return f.GetUniformLocation(panel_program_, name); };
+    panel_u_.eye = at("eye");
+    panel_u_.right = at("right");
+    panel_u_.up = at("up");
+    panel_u_.forward = at("forward");
+    panel_u_.edges = at("edges");
+    panel_u_.panel = at("panel");
+    panel_u_.panel_distance = at("panel_distance");
+    panel_u_.part = at("part");
+    panel_u_.picture = at("picture");
+    panel_u_.premultiplied = at("premultiplied");
+  }
 
-  screen_tex_ = texture();
-  palette_tex_ = texture();
-  menu_tex_ = texture();
-  for (unsigned& t : side_tex_) t = texture();
+  screen_tex_.id = texture();
+  palette_tex_.id = texture();
+  menu_tex_.id = texture();
+  for (Tex& t : side_tex_) t.id = texture();
   crowd_tex_ = texture(GL_TEXTURE_2D_ARRAY);
   f.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
   f.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -462,13 +563,13 @@ Renderer::~Renderer() {
   if (!f.DeleteProgram || !scene_program_) return;
   resize(0, 0);
   resize_mirrors(0, 0);
+  f.DeleteProgram(scene_opaque_program_);
   f.DeleteProgram(scene_program_);
   f.DeleteProgram(screen_program_);
   f.DeleteProgram(panel_program_);
-  const unsigned textures[] = {screen_tex_, palette_tex_, crowd_tex_, menu_tex_};
+  const unsigned textures[] = {screen_tex_.id, palette_tex_.id, crowd_tex_, menu_tex_.id, side_tex_[0].id, side_tex_[1].id};
   const unsigned vaos[] = {empty_vao_, world_.vao, moving_.vao, car_.vao, own_.vao}, vbos[] = {world_.vbo, moving_.vbo, car_.vbo, own_.vbo};
-  f.DeleteTextures(4, textures);
-  f.DeleteTextures(2, side_tex_);
+  f.DeleteTextures(6, textures);
   f.DeleteVertexArrays(5, vaos);
   f.DeleteBuffers(4, vbos);
 }
@@ -527,10 +628,9 @@ void Renderer::resize(int w, int h) {
 
 // ---- scene ----------------------------------------------------------------
 
-void Renderer::upload_world(const game::SceneCapture& capture) {
-  if (capture.world_serial() == world_serial_) return;
-  world_serial_ = capture.world_serial();
-  const game::World& w = *capture.world();
+void Renderer::upload_world(const game::World& w, uint64_t serial) {
+  if (serial == world_serial_) return;
+  world_serial_ = serial;
   std::vector<game::Vertex> all;
   auto add = [&all](const game::Mesh& m) {
     const Range r{int(all.size()), int(m.vertices.size())};
@@ -549,113 +649,145 @@ void Renderer::upload_world(const game::SceneCapture& capture) {
   crowd_palette_.clear();
 }
 
-void Renderer::upload_palette(const amiga::Machine& machine, const game::World& world) {
-  const auto& lines = machine.lines();
-  std::vector<uint32_t> palette(size_t(32 * amiga::FB_H));
+void Renderer::upload_palette(const std::array<amiga::LineInfo, amiga::FB_H>& lines, const game::World& world) {
+  palette_buf_.resize(size_t(32 * amiga::FB_H));
   for (size_t y = 0; y < size_t(amiga::FB_H); ++y)
-    for (size_t i = 0; i < 32; ++i) palette[y * 32 + i] = rgb(lines[y].palette[i]);
+    for (size_t i = 0; i < 32; ++i) palette_buf_[y * 32 + i] = rgb(lines[y].palette[i]);
   f.ActiveTexture(GL_TEXTURE1);
-  f.BindTexture(GL_TEXTURE_2D, palette_tex_);
-  upload_rgba(32, amiga::FB_H, palette.data());
+  upload_tex(palette_tex_, 32, amiga::FB_H, palette_buf_.data());
 
-  const auto middle = palette.begin() + (game::VIEW_TOP + game::VIEW_H / 2) * 32;
-  const std::vector<uint32_t> now(middle, middle + 16);
-  sky_color_ = now[11];
-  if (now == crowd_palette_) return;
-  crowd_palette_ = now;
-  std::vector<uint32_t> pixels;
+  const auto middle = palette_buf_.begin() + (game::VIEW_TOP + game::VIEW_H / 2) * 32;
+  sky_color_ = middle[11];
+  if (crowd_palette_.size() == 16 && std::equal(middle, middle + 16, crowd_palette_.begin())) return;
+  crowd_palette_.assign(middle, middle + 16);
+  crowd_pixels_buf_.clear();
+  crowd_pixels_buf_.reserve(size_t(game::CROWD_W * game::CROWD_H * game::CROWDS));
   for (const auto& picture : world.crowd)
-    for (uint8_t c : picture) pixels.push_back(now[c]);
+    for (uint8_t c : picture) crowd_pixels_buf_.push_back(crowd_palette_[c]);
   f.ActiveTexture(GL_TEXTURE2);
   f.BindTexture(GL_TEXTURE_2D_ARRAY, crowd_tex_);
-  upload_rgba_layers(game::CROWD_W, game::CROWD_H, game::CROWDS, pixels.data());
+  const bool sub = crowd_w_ == game::CROWD_W && crowd_h_ == game::CROWD_H && crowd_layers_ == game::CROWDS;
+  if (!sub) {
+    crowd_w_ = game::CROWD_W;
+    crowd_h_ = game::CROWD_H;
+    crowd_layers_ = game::CROWDS;
+  }
+  upload_rgba_layers(game::CROWD_W, game::CROWD_H, game::CROWDS, crowd_pixels_buf_.data(), sub);
   f.GenerateMipmap(GL_TEXTURE_2D_ARRAY);
 }
 
 void Renderer::upload_moving(const game::Snapshot& snapshot) {
   const game::Moving m = game::build_moving(snapshot);
   cars_ = snapshot.cars;
-  std::vector<game::Vertex> all;
-  auto add = [&all](const game::Mesh& mesh) {
-    const Range r{int(all.size()), int(mesh.vertices.size())};
-    all.insert(all.end(), mesh.vertices.begin(), mesh.vertices.end());
+  moving_buf_.clear();
+  auto add = [this](const game::Mesh& mesh) {
+    const Range r{int(moving_buf_.size()), int(mesh.vertices.size())};
+    moving_buf_.insert(moving_buf_.end(), mesh.vertices.begin(), mesh.vertices.end());
     return r;
   };
   moving_solid_ = add(m.solid);
   smoke_ = add(m.smoke);
   f.BindBuffer(GL_ARRAY_BUFFER, moving_.vbo);
-  f.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(all.size() * sizeof(game::Vertex)), all.data(), GL_STREAM_DRAW);
+  f.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(moving_buf_.size() * sizeof(game::Vertex)), moving_buf_.data(), GL_STREAM_DRAW);
 }
 
-void Renderer::draw_scene(const View& v, Look look, int width, const View* seat) {
-  f.UseProgram(scene_program_);
-  auto at = [this](const char* name) { return f.GetUniformLocation(scene_program_, name); };
-  auto vec = [&at](const char* name, game::Vec3 a) { f.Uniform3f(at(name), a.x, a.y, a.z); };
-  vec("eye", v.eye);
-  vec("right", v.right);
-  vec("up", v.up);
-  vec("forward", v.forward);
-  f.Uniform4f(at("edges"), v.left, v.right_edge, v.bottom, v.top);
-  f.Uniform1f(at("pixel"), v.pixel);
-  f.Uniform1f(at("nearest"), v.nearest);
-  f.Uniform1f(at("device_pixel"), (v.right_edge - v.left) / float(width));
-  f.Uniform3f(at("zenith"), v.right.z, v.up.z, v.forward.z);
-  f.Uniform1f(at("eye_height"), v.eye.z);
+void Renderer::set_scene_uniforms(const SceneUniforms& u, const View& v, Look look, int width) const {
+  auto vec = [](int loc, game::Vec3 a) { if (loc >= 0) f.Uniform3f(loc, a.x, a.y, a.z); };
+  vec(u.eye, v.eye);
+  vec(u.right, v.right);
+  vec(u.up, v.up);
+  vec(u.forward, v.forward);
+  if (u.edges >= 0) f.Uniform4f(u.edges, v.left, v.right_edge, v.bottom, v.top);
+  if (u.pixel >= 0) f.Uniform1f(u.pixel, v.pixel);
+  if (u.nearest >= 0) f.Uniform1f(u.nearest, v.nearest);
+  if (u.device_pixel >= 0) f.Uniform1f(u.device_pixel, (v.right_edge - v.left) / float(width));
+  if (u.zenith >= 0) f.Uniform3f(u.zenith, v.right.z, v.up.z, v.forward.z);
+  if (u.eye_height >= 0) f.Uniform1f(u.eye_height, v.eye.z);
   // Bluish white like the sky near the horizon.
   auto channel = [this](int shift) { return 0.75f * float(sky_color_ >> shift & 0xFF) / 255 + 0.25f; };
   constexpr float AMOUNT[] = {0, 0.65f, 0.85f}, DISTANCE[] = {1, 12000, 5000};
-  f.Uniform4f(at("haze"), channel(16), channel(8), channel(0), AMOUNT[look.haze]);
-  f.Uniform1f(at("haze_distance"), DISTANCE[look.haze]);
-  f.Uniform1i(at("session"), session_);
+  if (u.haze >= 0) f.Uniform4f(u.haze, channel(16), channel(8), channel(0), AMOUNT[look.haze]);
+  if (u.haze_distance >= 0) f.Uniform1f(u.haze_distance, DISTANCE[look.haze]);
+  if (u.session >= 0) f.Uniform1i(u.session, session_);
+  vec(u.light, game::LIGHT);
+}
 
-  vec("light", game::LIGHT);
+void Renderer::draw_scene(const View& v, Look look, int width, const View* seat, float rows_scale, float rows_bias) {
   // White walls should stay white, more or less.
-  const int lighting = at("lighting"), sun = at("sun");
   constexpr float SUN = 0.75f, SUN_ON_WALLS = 0.25f;
+  auto draw = [](Range r) { if (r.count) f.DrawArrays(GL_TRIANGLES, r.first, r.count); };
 
-  f.Uniform1i(lighting, 0);
+  f.UseProgram(scene_opaque_program_);
+  set_scene_uniforms(scene_opaque_u_, v, look, width);
+  f.Uniform2f(scene_opaque_u_.rows, rows_scale, rows_bias);
+  f.Uniform1i(scene_opaque_u_.car_shadow, 0);
+
+  f.UseProgram(scene_program_);
+  set_scene_uniforms(scene_u_, v, look, width);
+  f.Uniform2f(scene_u_.rows, rows_scale, rows_bias);
+  f.Uniform1i(scene_u_.car_shadow, 0);
+
+  f.Uniform1i(scene_u_.lighting, 0);
   f.Enable(GL_BLEND);
   f.Disable(GL_DEPTH_TEST);
   f.DepthFunc(GL_GREATER);
-  auto draw = [](Range r) { if (r.count) f.DrawArrays(GL_TRIANGLES, r.first, r.count); };
   f.BindVertexArray(world_.vao);
   draw(sky_);
+
+  f.Disable(GL_BLEND);
+  f.UseProgram(scene_opaque_program_);
+  f.Uniform1i(scene_opaque_u_.lighting, 0);
   draw(ground_);
   f.Enable(GL_DEPTH_TEST);
-  f.Uniform1i(lighting, look.lighting);
-  f.Uniform1f(sun, SUN);
+  f.Uniform1i(scene_opaque_u_.lighting, look.lighting);
+  f.Uniform1f(scene_opaque_u_.sun, SUN);
   draw(banking_);
+
   f.Disable(GL_DEPTH_TEST);
+  f.Enable(GL_BLEND);
+  f.UseProgram(scene_program_);
+  f.Uniform1i(scene_u_.lighting, look.lighting);
+  f.Uniform1f(scene_u_.sun, SUN);
   draw(markings_);
-  const int axes = at("car_axes"), origin = at("car_origin"), color = at("car_color"), in_shadow = at("car_shadow");
-  auto draw_car = [&](const game::Placement& p) {
+
+  auto draw_car = [](const SceneUniforms& u, const game::Placement& p, Range r) {
     const float m[9] = {p.forward.x, p.forward.y, p.forward.z, p.right.x, p.right.y, p.right.z, p.up.x, p.up.y, p.up.z};
-    f.UniformMatrix3fv(axes, 1, GL_FALSE, m);
-    f.Uniform3f(origin, p.origin.x, p.origin.y, p.origin.z);
-    draw(car_range_);
+    f.UniformMatrix3fv(u.car_axes, 1, GL_FALSE, m);
+    f.Uniform3f(u.car_origin, p.origin.x, p.origin.y, p.origin.z);
+    if (r.count) f.DrawArrays(GL_TRIANGLES, r.first, r.count);
   };
   if (look.shadows) {
+    f.Disable(GL_BLEND);
+    f.UseProgram(scene_opaque_program_);
     f.BindVertexArray(car_.vao);
-    f.Uniform1i(in_shadow, 1);
-    for (const game::Car& c : cars_) draw_car(game::shadow(game::place(c)));
-    if (seat) draw_car(game::shadow(own_place(*seat)));
-    f.Uniform1i(in_shadow, 0);
+    f.Uniform1i(scene_opaque_u_.car_shadow, 1);
+    for (const game::Car& c : cars_) draw_car(scene_opaque_u_, game::shadow(game::place(c)), car_range_);
+    if (seat) draw_car(scene_opaque_u_, game::shadow(own_place(*seat)), car_range_);
+    f.Uniform1i(scene_opaque_u_.car_shadow, 0);
   }
-  f.BindVertexArray(moving_.vao);
   f.Enable(GL_DEPTH_TEST);
-  draw(moving_solid_);
+  if (moving_solid_.count) {
+    f.Enable(GL_BLEND);
+    f.UseProgram(scene_program_);
+    f.BindVertexArray(moving_.vao);
+    draw(moving_solid_);
+  }
+  f.Disable(GL_BLEND);
+  f.UseProgram(scene_opaque_program_);
   f.BindVertexArray(car_.vao);
   for (const game::Car& c : cars_) {
-    f.Uniform2ui(color, c.color[0], c.color[1]);
-    draw_car(game::place(c));
+    f.Uniform2ui(scene_opaque_u_.car_color, c.color[0], c.color[1]);
+    draw_car(scene_opaque_u_, game::place(c), car_range_);
   }
+  f.Enable(GL_BLEND);
+  f.UseProgram(scene_program_);
   f.BindVertexArray(world_.vao);
-  f.Uniform1f(sun, SUN_ON_WALLS);
+  f.Uniform1f(scene_u_.sun, SUN_ON_WALLS);
   draw(solid_);
   // Overlapping leaves and puffs of smoke do not add up, as in the original,
   // where the dither patterns fall on the same pixels.
   f.DepthMask(GL_FALSE);
-  f.Uniform1i(lighting, 0);
+  f.Uniform1i(scene_u_.lighting, 0);
   draw(lines_);
   f.Enable(GL_STENCIL_TEST);
   f.StencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
@@ -670,32 +802,42 @@ void Renderer::draw_scene(const View& v, Look look, int width, const View* seat)
 }
 
 void Renderer::draw_own_car(const View& seat, Look look, bool aimed_mirrors) {
-  f.UseProgram(scene_program_);
-  auto at = [this](const char* name) { return f.GetUniformLocation(scene_program_, name); };
-  auto put = [&](const game::Placement& p) {
+  auto put = [](const SceneUniforms& u, const game::Placement& p) {
     const float m[9] = {p.forward.x, p.forward.y, p.forward.z, p.right.x, p.right.y, p.right.z, p.up.x, p.up.y, p.up.z};
-    f.UniformMatrix3fv(at("car_axes"), 1, GL_FALSE, m);
-    f.Uniform3f(at("car_origin"), p.origin.x, p.origin.y, p.origin.z);
+    f.UniformMatrix3fv(u.car_axes, 1, GL_FALSE, m);
+    f.Uniform3f(u.car_origin, p.origin.x, p.origin.y, p.origin.z);
   };
   auto draw = [](Range r) { f.DrawArrays(GL_TRIANGLES, r.first, r.count); };
   f.ActiveTexture(GL_TEXTURE0);
-  f.BindTexture(GL_TEXTURE_2D, screen_tex_);
-  f.Uniform1i(at("sharp_mirrors"), in_mirrors_);
+  f.BindTexture(GL_TEXTURE_2D, screen_tex_.id);
+  f.UseProgram(scene_program_);
+  f.Uniform1i(scene_u_.sharp_mirrors, in_mirrors_);
   if (in_mirrors_) {
     f.ActiveTexture(GL_TEXTURE3);
     f.BindTexture(GL_TEXTURE_2D, mirrors_tex_);
     f.ActiveTexture(GL_TEXTURE0);
   }
-  f.Uniform1i(at("lighting"), look.lighting);
-  f.Uniform1f(at("sun"), 0.75f);
-  f.Uniform2ui(at("car_color"), own_color_[0], own_color_[1]);
+  f.Uniform1i(scene_u_.lighting, look.lighting);
+  f.Uniform1f(scene_u_.sun, 0.75f);
+  f.Uniform2ui(scene_u_.car_color, own_color_[0], own_color_[1]);
+  f.Uniform1i(scene_u_.car_shadow, 0);
   // Nothing of the world can be inside of the car.
   f.Clear(GL_DEPTH_BUFFER_BIT);
   f.Enable(GL_DEPTH_TEST);
   f.BindVertexArray(own_.vao);
   const game::Placement body = own_place(seat);
-  put(body);
+  put(scene_u_, body);
   draw(own_body_);
+  for (int i = 0; i < 2; ++i) {
+    put(scene_u_, mirror_place(body, i, aimed_mirrors));
+    draw(own_mirror_[i]);
+  }
+  f.Disable(GL_BLEND);
+  f.UseProgram(scene_opaque_program_);
+  f.Uniform1i(scene_opaque_u_.lighting, look.lighting);
+  f.Uniform1f(scene_opaque_u_.sun, 0.75f);
+  f.Uniform2ui(scene_opaque_u_.car_color, own_color_[0], own_color_[1]);
+  f.Uniform1i(scene_opaque_u_.car_shadow, 0);
   const float c = std::cos(steering_), s = std::sin(steering_);
   for (int i = 0; i < 2; ++i) {
     const game::Vec3 hub = game::front_wheel(i);
@@ -703,17 +845,36 @@ void Renderer::draw_own_car(const View& seat, Look look, bool aimed_mirrors) {
     w.origin = body.origin + body.forward * hub.x + body.right * hub.y + body.up * hub.z;
     w.forward = body.forward * c - body.right * s;
     w.right = body.right * c + body.forward * s;
-    put(w);
+    put(scene_opaque_u_, w);
     draw(own_wheel_[i]);
-    put(mirror_place(body, i, aimed_mirrors));
-    draw(own_mirror_[i]);
   }
+  f.Enable(GL_BLEND);
   f.Disable(GL_DEPTH_TEST);
 }
 
 const game::Scene* displayed_scene(const amiga::Machine& machine, const game::SceneCapture& capture) {
   const amiga::LineInfo& first = machine.lines()[game::VIEW_TOP];
   return first.planes == 4 ? capture.scene(first.plane0 - uint32_t(game::VIEW_TOP * game::ROW_BYTES)) : nullptr;
+}
+
+void capture_frame(const amiga::Machine& machine, const game::SceneCapture& capture, Frame& out) {
+  out.framebuffer = machine.framebuffer();
+  out.lines = machine.lines();
+  const game::Scene* scene = displayed_scene(machine, capture);
+  if (scene && capture.world()) {
+    out.has_scene = true;
+    out.scene_buffer = scene->buffer;
+    out.overlay = scene->overlay;
+    if (out.world_serial != capture.world_serial()) {
+      out.world = capture.world_ptr();
+      out.world_serial = capture.world_serial();
+    }
+  } else {
+    out.has_scene = false;
+    out.scene_buffer = 0;
+    out.world.reset();
+    out.world_serial = 0;
+  }
 }
 
 // Above the picture of the cockpit there are the lap information and messages.
@@ -723,52 +884,52 @@ constexpr int GLASS_BEYOND = 14;
 
 // ---- picture --------------------------------------------------------------
 
-bool Renderer::find_mirrors(const amiga::Machine& machine, const game::Scene& scene, int width) const {
+bool Renderer::find_mirrors(const Frame& frame, int width) const {
   // Above the cars' heads the original has plain sky in both; messages or
   // another cockpit do not.
   for (int y = GLASS_TOP; y < GLASS_TOP + GLASS_H; ++y) {
-    const amiga::LineInfo& line = machine.lines()[size_t(y)];
-    if (line.planes != 4 || line.plane0 != scene.buffer + uint32_t(y * game::ROW_BYTES)) return false;
+    const amiga::LineInfo& line = frame.lines[size_t(y)];
+    if (line.planes != 4 || line.plane0 != frame.scene_buffer + uint32_t(y * game::ROW_BYTES)) return false;
     if (y >= GLASS_TOP + 4) continue;
     const uint32_t sky = rgb(line.palette[11]);
-    const uint32_t* row = &machine.framebuffer()[size_t(y) * amiga::FB_W];
+    const uint32_t* row = &frame.framebuffer[size_t(y) * amiga::FB_W];
     for (int x = 0; x < 2 * width; ++x)
       if ((row[x] & 0xFFFFFF) != sky || (row[amiga::FB_W - 1 - x] & 0xFFFFFF) != sky) return false;
   }
   return true;
 }
 
-void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look) {
+void Renderer::prepare(const Frame& frame, const game::Snapshot* snapshot, Look look) {
   using namespace game;
-  const Scene* scene = snapshot && capture.world() ? displayed_scene(machine, capture) : nullptr;
-  const auto& lines = machine.lines();
-  in_car_ = scene && snapshot->cockpit && find_mirrors(machine, *scene, GLASS_W);
-  cockpit_beside_ = in_car_ || (scene && snapshot->cockpit && find_mirrors(machine, *scene, GLASS_BEYOND));
+  if (frame.framebuffer.size() < size_t(amiga::FB_W * amiga::FB_H)) return;
+  const bool in_scene = snapshot && frame.has_scene && frame.world;
+  const auto& lines = frame.lines;
+  in_car_ = in_scene && snapshot->cockpit && find_mirrors(frame, GLASS_W);
+  cockpit_beside_ = in_car_ || (in_scene && snapshot->cockpit && find_mirrors(frame, GLASS_BEYOND));
   in_mirrors_ = in_car_ && look.mirrors;
-  pixels_ = machine.framebuffer();
+  pixels_ = frame.framebuffer;
   for (int y = 0; y < amiga::FB_H; ++y) {
     uint32_t* row = &pixels_[size_t(y) * amiga::FB_W];
     const amiga::LineInfo& line = lines[size_t(y)];
-    const bool in_view = scene && y >= VIEW_TOP && y < VIEW_TOP + VIEW_H && line.planes == 4 &&
-                         line.plane0 == scene->buffer + uint32_t(y * ROW_BYTES);
-    const uint8_t* mask = in_view ? &scene->overlay[size_t(y * ROW_BYTES)] : nullptr;
+    const bool in_view = in_scene && y >= VIEW_TOP && y < VIEW_TOP + VIEW_H && line.planes == 4 &&
+                         line.plane0 == frame.scene_buffer + uint32_t(y * ROW_BYTES);
+    const uint8_t* mask = in_view ? &frame.overlay[size_t(y * ROW_BYTES)] : nullptr;
     for (int x = 0; x < amiga::FB_W; ++x)
       if (!mask || (mask[x >> 4] & (0x80 >> ((x >> 1) & 7)))) row[x] |= 0xFF000000;
     if (in_mirrors_ && y >= GLASS_TOP && y < GLASS_TOP + GLASS_H)
       for (int x = 0; x < 2 * GLASS_W; ++x) row[x] = row[amiga::FB_W - 1 - x] = 0;
   }
   f.ActiveTexture(GL_TEXTURE0);
-  f.BindTexture(GL_TEXTURE_2D, screen_tex_);
-  upload_rgba(amiga::FB_W, amiga::FB_H, pixels_.data());
-  in_scene_ = scene != nullptr;
+  upload_tex(screen_tex_, amiga::FB_W, amiga::FB_H, pixels_.data());
+  in_scene_ = in_scene;
   mirrors_ready_ = false;
-  if (!scene) return;
+  if (!in_scene) return;
   camera_ = snapshot->camera;
   steering_ = snapshot->steering;
   session_ = snapshot->session;
   std::copy_n(snapshot->color, 2, own_color_);
-  upload_world(capture);
-  upload_palette(machine, *capture.world());
+  upload_world(*frame.world, frame.world_serial);
+  upload_palette(frame.lines, *frame.world);
   upload_moving(*snapshot);
 }
 
@@ -783,8 +944,9 @@ void Renderer::upload_sides() {
   // As round as the other end, which is hidden behind the game's menu.
   constexpr int TIRE[] = {126, 126, 126, 126, 127, 127, 127, 127, 128, 128, 128, 128, 129,
                           129, 130, 130, 130, 131, 133, 133, 133, 135, 135, 136, 139, 143};
-  std::vector<uint32_t> out(size_t(SIDE_W * amiga::FB_H));
+  side_buf_.resize(size_t(SIDE_W * amiga::FB_H));
   for (int side = 0; side < 2; ++side) {
+    std::fill(side_buf_.begin(), side_buf_.end(), 0u);
     // x: pixels from the edge, to the inside.
     auto from = [&](int x, int y) {
       const int lores = side ? 319 - x : x;
@@ -810,24 +972,21 @@ void Renderer::upload_sides() {
           c = d > GLASS_BEYOND ? blue : glass && d == GLASS_BEYOND ? black : from(glass ? d : 0, y);
         }
         if (y >= body) c = y < body + 5 ? from(0, BODY + y - body) : from(28 + fold(d, 14), y);  // next to the levers
-        out[size_t(y * SIDE_W + (side ? d : SIDE_W - 1 - d))] = c;
+        side_buf_[size_t(y * SIDE_W + (side ? d : SIDE_W - 1 - d))] = c;
       }
     }
     f.ActiveTexture(GL_TEXTURE0);
-    f.BindTexture(GL_TEXTURE_2D, side_tex_[side]);
-    upload_rgba(SIDE_W, amiga::FB_H, out.data());
+    upload_tex(side_tex_[side], SIDE_W, amiga::FB_H, side_buf_.data());
   }
 }
 
 // Into the given part of the current framebuffer.
 void Renderer::draw_mirror(const View& view, Look look, int x, int y, int w, int h, const View* seat) {
-  f.UseProgram(scene_program_);
-  f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), 0, float(game::VIEW_TOP + game::VIEW_H / 2));
   f.Viewport(x, y, w, h);
   f.Enable(GL_SCISSOR_TEST);
   f.Scissor(x, y, w, h);
   f.Clear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-  draw_scene(view, look, w, seat);
+  draw_scene(view, look, w, seat, 0, float(game::VIEW_TOP + game::VIEW_H / 2));
   if (seat) draw_own_car(*seat, look, true);
   f.Disable(GL_SCISSOR_TEST);
 }
@@ -843,20 +1002,27 @@ void Renderer::begin_picture(int w, int h) {
   f.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 }
 
-void Renderer::resolve() {
+void Renderer::invalidate_depth(unsigned fbo) {
+  if (!f.InvalidateFramebuffer) return;
+  f.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+  const GLenum att[] = {GL_DEPTH_STENCIL_ATTACHMENT};
+  f.InvalidateFramebuffer(GL_FRAMEBUFFER, 1, att);
+}
+
+void Renderer::resolve(unsigned target_fbo) {
+  invalidate_depth(multisampled_.fbo);
   f.BindFramebuffer(GL_READ_FRAMEBUFFER, multisampled_.fbo);
-  f.BindFramebuffer(GL_DRAW_FRAMEBUFFER, resolved_.fbo);
+  f.BindFramebuffer(GL_DRAW_FRAMEBUFFER, target_fbo);
   f.BlitFramebuffer(0, 0, w_, h_, 0, 0, w_, h_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-  f.BindFramebuffer(GL_FRAMEBUFFER, resolved_.fbo);
+  f.BindFramebuffer(GL_FRAMEBUFFER, target_fbo);
   f.Enable(GL_BLEND);
   f.BindVertexArray(empty_vao_);
   f.ActiveTexture(GL_TEXTURE0);
 }
 
-void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
-                      const Window& window, int w, int h) {
+void Renderer::render(const Frame& frame, const game::Snapshot* snapshot, Look look, const Window& window, int w, int h, bool to_screen) {
   using namespace game;
-  prepare(machine, capture, snapshot, look);
+  prepare(frame, snapshot, look);
   // The original's picture is 4:3, in the middle. OpenGL counts from the bottom.
   const int bw = std::max(std::min(w, h * 4 / 3), 1), bh = std::max(std::min(h, w * 3 / 4), 1), bx = (w - bw) / 2, by = (h - bh) / 2;
   // Up to 143 degrees wide at the original field of view.
@@ -885,10 +1051,8 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
     f.Viewport(sx, by, sw, bh);
     f.Enable(GL_SCISSOR_TEST);
     f.Scissor(sx, by, sw, bh);
-    f.UseProgram(scene_program_);
     const float lines = float(amiga::FB_H) / float(bh);
-    f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), lines, float(amiga::FB_H) + float(by) * lines);
-    draw_scene(view, look, sw, in_car ? &seat : nullptr);
+    draw_scene(view, look, sw, in_car ? &seat : nullptr, lines, float(amiga::FB_H) + float(by) * lines);
     if (in_car) draw_own_car(seat, look, window.real_mirrors);
     f.Disable(GL_SCISSOR_TEST);
   }
@@ -898,7 +1062,7 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
     draw_mirror(mirror_view(camera_, false, wider), look, bx - more, low, gw + more, high - low);
     draw_mirror(mirror_view(camera_, true, wider), look, bx + bw - gw, low, gw + more, high - low);
   }
-  resolve();
+  resolve(to_screen ? 0u : resolved_.fbo);
   f.Enable(GL_SCISSOR_TEST);
   if (sx < bx) {
     // The bar with the lap information goes on to both sides.
@@ -914,7 +1078,7 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
     f.Scissor(sx, by, sw, bh);
     for (int i = 0; i < 2; ++i) {
       f.Viewport(i ? bx + bw : bx - width, by, width, bh);
-      f.BindTexture(GL_TEXTURE_2D, side_tex_[i]);
+      f.BindTexture(GL_TEXTURE_2D, side_tex_[i].id);
       f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
   }
@@ -923,12 +1087,12 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
   const int bottom = in_car ? below(HUD_LINES) : by;
   f.Scissor(bx, bottom, bw, by + bh - bottom);
   f.UseProgram(screen_program_);
-  f.BindTexture(GL_TEXTURE_2D, screen_tex_);
+  f.BindTexture(GL_TEXTURE_2D, screen_tex_.id);
   f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   f.Disable(GL_SCISSOR_TEST);
   if (menu_) {
     f.BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    f.BindTexture(GL_TEXTURE_2D, menu_tex_);
+    f.BindTexture(GL_TEXTURE_2D, menu_tex_.id);
     f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     f.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   }
@@ -945,6 +1109,7 @@ void Renderer::draw_mirrors(const std::array<View, 2>& views, Look look, const V
   f.clear_depth(0);
   f.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
   for (int i = 0; i < 2; ++i) draw_mirror(views[size_t(i)], look, i * GW, 0, GW, GH, seat);
+  invalidate_depth(mirrors_multisampled_.fbo);
   f.BindFramebuffer(GL_READ_FRAMEBUFFER, mirrors_multisampled_.fbo);
   f.BindFramebuffer(GL_DRAW_FRAMEBUFFER, mirrors_resolved_.fbo);
   f.BlitFramebuffer(0, 0, 2 * GW, GH, 0, 0, 2 * GW, GH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
@@ -972,12 +1137,10 @@ unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, 
   prepare_mirrors(view, seat, look, stereo);
   begin_picture(w, h);
   if (in_scene_) {
-    f.UseProgram(scene_program_);
-    f.Uniform2f(f.GetUniformLocation(scene_program_, "rows"), 0, float(game::VIEW_TOP + game::VIEW_H / 2));
-    draw_scene(view, look, w, in_car ? &seat : nullptr);
+    draw_scene(view, look, w, in_car ? &seat : nullptr, 0, float(game::VIEW_TOP + game::VIEW_H / 2));
     if (in_car) draw_own_car(seat, look, stereo);
   }
-  resolve();
+  resolve(resolved_.fbo);
   // In the 3D view the screen's pixels are where the original has them: the
   // cockpit fits the road. Menus are seen from further away.
   const View screen = screen_view({});
@@ -986,7 +1149,7 @@ unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, 
     const float d = room.distance;
     if (in_car) {
       const float bottom = screen.top - HUD_LINES * (screen.top - screen.bottom) / 200;
-      draw_panel(eye, screen_tex_, d, screen.left * d, screen.right_edge * d, screen.top * d, bottom * d, {0, 0, 1, HUD_LINES / 200.0f});
+      draw_panel(eye, screen_tex_.id, d, screen.left * d, screen.right_edge * d, screen.top * d, bottom * d, {0, 0, 1, HUD_LINES / 200.0f});
     } else if (in_mirrors_) {
       const float line = (screen.top - screen.bottom) / 200, top = screen.top - GLASS_TOP * line, bottom = top - GLASS_H * line;
       const float width = GLASS_W / 160.0f;
@@ -994,13 +1157,13 @@ unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, 
       draw_panel(eye, mirrors_tex_, d, screen.left * d, (screen.left + width) * d, top * d, bottom * d, {0, 1, 0.5f, 0});
       draw_panel(eye, mirrors_tex_, d, (screen.right_edge - width) * d, screen.right_edge * d, top * d, bottom * d, {0.5f, 1, 1, 0});
     }
-    if (!in_car) draw_panel(eye, screen_tex_, d, screen.left * d, screen.right_edge * d, screen.top * d, screen.bottom * d);
+    if (!in_car) draw_panel(eye, screen_tex_.id, d, screen.left * d, screen.right_edge * d, screen.top * d, screen.bottom * d);
   } else {
-    draw_panel(eye, screen_tex_, 2, -1.2f, 1.2f, 0.9f, -0.9f);
+    draw_panel(eye, screen_tex_.id, 2, -1.2f, 1.2f, 0.9f, -0.9f);
   }
   if (menu_) {
     const float d = room.distance * 0.9f;
-    draw_panel(eye, menu_tex_, d, -0.6f * d, 0.6f * d, 0.45f * d, -0.45f * d);
+    draw_panel(eye, menu_tex_.id, d, -0.6f * d, 0.6f * d, 0.45f * d, -0.45f * d);
   }
   f.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   return resolved_.fbo;
@@ -1009,18 +1172,17 @@ unsigned Renderer::draw_eye(const Eye& eye, Look look, const Room& room, int w, 
 void Renderer::draw_panel(const Eye& e, unsigned tex, float distance, float left, float right, float top, float bottom,
                           std::array<float, 4> part) {
   f.UseProgram(panel_program_);
-  auto at = [this](const char* name) { return f.GetUniformLocation(panel_program_, name); };
-  auto vec = [&at](const char* name, game::Vec3 a) { f.Uniform3f(at(name), a.x, a.y, a.z); };
-  vec("eye", e.at);
-  vec("right", e.right);
-  vec("up", e.up);
-  vec("forward", e.forward);
-  f.Uniform4f(at("edges"), e.left, e.right_edge, e.bottom, e.top);
-  f.Uniform4f(at("panel"), left, right, top, bottom);
-  f.Uniform1f(at("panel_distance"), distance);
-  f.Uniform4f(at("part"), part[0], part[1], part[2], part[3]);
-  f.Uniform1i(at("picture"), tex == mirrors_tex_);
-  f.Uniform1i(at("premultiplied"), tex == menu_tex_);
+  auto vec = [](int loc, game::Vec3 a) { f.Uniform3f(loc, a.x, a.y, a.z); };
+  vec(panel_u_.eye, e.at);
+  vec(panel_u_.right, e.right);
+  vec(panel_u_.up, e.up);
+  vec(panel_u_.forward, e.forward);
+  f.Uniform4f(panel_u_.edges, e.left, e.right_edge, e.bottom, e.top);
+  f.Uniform4f(panel_u_.panel, left, right, top, bottom);
+  f.Uniform1f(panel_u_.panel_distance, distance);
+  f.Uniform4f(panel_u_.part, part[0], part[1], part[2], part[3]);
+  f.Uniform1i(panel_u_.picture, tex == mirrors_tex_);
+  f.Uniform1i(panel_u_.premultiplied, tex == menu_tex_.id);
   f.BindTexture(GL_TEXTURE_2D, tex);
   f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -1039,22 +1201,16 @@ void Renderer::set_menu(const uint32_t* pixels, int w, int h) {
   menu_ = pixels != nullptr;
   if (!menu_) return;
   f.ActiveTexture(GL_TEXTURE0);
-  f.BindTexture(GL_TEXTURE_2D, menu_tex_);
-  upload_rgba(w, h, pixels);
+  upload_tex(menu_tex_, w, h, pixels);
 }
 
-void Renderer::draw(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
-                    const Window& window, int w, int h) {
-  if (w < 4 || h < 3) return;
-  render(machine, capture, snapshot, look, window, w, h);
-  f.BindFramebuffer(GL_READ_FRAMEBUFFER, resolved_.fbo);
-  f.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-  f.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+void Renderer::draw(const Frame& frame, const game::Snapshot* snapshot, Look look, const Window& window, int w, int h) {
+  if (w < 4 || h < 3 || frame.framebuffer.size() < size_t(amiga::FB_W * amiga::FB_H)) return;
+  render(frame, snapshot, look, window, w, h, true);
 }
 
-std::vector<uint32_t> Renderer::picture(const amiga::Machine& machine, const game::SceneCapture& capture,
-                                        const game::Snapshot* snapshot, Look look, const Window& window, int w, int h) {
-  render(machine, capture, snapshot, look, window, w, h);
+std::vector<uint32_t> Renderer::picture(const Frame& frame, const game::Snapshot* snapshot, Look look, const Window& window, int w, int h) {
+  render(frame, snapshot, look, window, w, h, false);
   return read();
 }
 

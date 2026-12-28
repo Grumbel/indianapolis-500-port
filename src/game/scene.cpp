@@ -75,7 +75,8 @@ bool SceneCapture::find_code() {
 }
 
 void SceneCapture::detach() {
-  attached_ = drawing_ = world_loaded_ = false;
+  attached_ = drawing_ = false;
+  world_.reset();
   current_ = nullptr;
   scenes_[0] = scenes_[1] = Scene{};
   m_.clear_hooks(this);
@@ -113,9 +114,8 @@ void SceneCapture::begin_scene() {
   }
 
   // Not earlier: the code is found while the data is still being read from disk.
-  if (!world_loaded_) {
-    world_ = load_world(m_, delta_);
-    world_loaded_ = true;
+  if (!world_) {
+    world_ = std::make_shared<World>(load_world(m_, delta_));
     ++world_serial_;
   }
 
