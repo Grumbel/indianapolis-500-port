@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 {
-  description = "Indianapolis 500: The Simulation - port of the Amiga game to Linux";
+  description = "Indianapolis 500: Spec-89 - port of the Amiga game to Linux";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -33,13 +33,13 @@
         site = import ./nix/site.nix {
           inherit pkgs self version;
           packages = {
-            indy500-win64-zip = win.win64Zip;
-            indy500-r36s-portmaster-zip = r36s.portmasterZip;
-            indy500-wasm = wasm.indy500Wasm;
+            indy89-win64-zip = win.win64Zip;
+            indy89-r36s-portmaster-zip = r36s.portmasterZip;
+            indy89-wasm = wasm.indy89Wasm;
           };
         };
-        indy500 = pkgs.stdenv.mkDerivation {
-          pname = "indianapolis500";
+        indy89 = pkgs.stdenv.mkDerivation {
+          pname = "indy89";
           inherit version;
           src = self;
           nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
@@ -47,27 +47,27 @@
           cmakeFlags = [ "-DPROJECT_VERSION_FULL=${version}" ];
           doCheck = true;
           # SteamVR's runtime looks for these by name (src/gl/vr.cpp).
-          postFixup = "patchelf --add-rpath ${runtimeLibraries} $out/bin/indy500";
+          postFixup = "patchelf --add-rpath ${runtimeLibraries} $out/bin/indy89";
           meta = {
-            mainProgram = "indy500";
-            description = "Port of the Amiga game Indianapolis 500: The Simulation";
+            mainProgram = "indy89";
+            description = "Indianapolis 500: Spec-89, a port of the Amiga game";
             license = pkgs.lib.licenses.gpl3Plus;
             platforms = pkgs.lib.platforms.linux;
           };
         };
       in {
         packages = {
-          default = indy500;
-          inherit indy500;
-          indy500-win64 = win.win64;
-          indy500-win64-zip = win.win64Zip;
+          default = indy89;
+          inherit indy89;
+          indy89-win64 = win.win64;
+          indy89-win64-zip = win.win64Zip;
           sdl3-wasm = wasm.sdl3Wasm;
-          indy500-wasm = wasm.indy500Wasm;
+          indy89-wasm = wasm.indy89Wasm;
           arkos-sysroot = r36s.sysroot;
           sdl3-r36s = r36s.sdl3;
-          indy500-r36s = r36s.r36s;
-          indy500-r36s-portmaster = r36s.portmaster;
-          indy500-r36s-portmaster-zip = r36s.portmasterZip;
+          indy89-r36s = r36s.r36s;
+          indy89-r36s-portmaster = r36s.portmaster;
+          indy89-r36s-portmaster-zip = r36s.portmasterZip;
           site = site.packages.site;
           site-builds = site.packages.site-builds;
           release-win64 = site.packages.release-win64;
@@ -75,11 +75,11 @@
           release-wasm = site.packages.release-wasm;
         };
         apps = site.apps // {
-          indy500-wasm = wasm.serveApp;
+          indy89-wasm = wasm.serveApp;
         };
-        checks.build = indy500;
+        checks.build = indy89;
         devShells.default = pkgs.mkShell {
-          inputsFrom = [ indy500 ];
+          inputsFrom = [ indy89 ];
           shellHook = ''
             export LD_LIBRARY_PATH=${runtimeLibraries}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
           '';

@@ -3,7 +3,7 @@
 
 #include "gl/vr.hpp"
 
-#if defined(INDY500_OPENXR)
+#if defined(INDY89_OPENXR)
 
 // The platform types of the graphics bindings, without the platforms' headers:
 // the handles come from the current context.
@@ -187,7 +187,7 @@ std::string Vr::Impl::init() {
       return std::string("the OpenXR runtime does not support ") + name + (use_glx ? "" : "; try SDL_VIDEODRIVER=x11");
 
   XrInstanceCreateInfo create{XR_TYPE_INSTANCE_CREATE_INFO};
-  snprintf(create.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "Indianapolis 500");
+  snprintf(create.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "Indianapolis 500: Spec-89");
   create.applicationInfo.applicationVersion = 1;
   create.applicationInfo.apiVersion = XR_API_VERSION_1_0;
   create.enabledExtensionCount = uint32_t(enable.size());
@@ -242,7 +242,7 @@ std::string Vr::Impl::init() {
   int64_t format = formats[0];
   for (int64_t want : {int64_t(GL_RGBA8), int64_t(GL_SRGB8_ALPHA8)})
     if (std::find(formats.begin(), formats.end(), want) != formats.end()) format = want;
-  if (format != GL_SRGB8_ALPHA8) fprintf(stderr, "indy500: the headset has no sRGB pictures, colors may be too bright\n");
+  if (format != GL_SRGB8_ALPHA8) fprintf(stderr, "indy89: the headset has no sRGB pictures, colors may be too bright\n");
 
   for (int i = 0; i < 2; ++i) {
     XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};

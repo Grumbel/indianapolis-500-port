@@ -12,9 +12,9 @@
 # The 3D view needs OpenGL ES 3.0. The Mali-G31 provides it. ES 2.0 would
 # not run these shaders (texture arrays, integer attributes, texelFetch).
 #
-#   nix build .#indy500-r36s                the binary
-#   nix build .#indy500-r36s-portmaster     a PortMaster port: copy to /roms/ports/
-#   nix build .#indy500-r36s-portmaster-zip for PortMaster's autoinstall
+#   nix build .#indy89-r36s                the binary
+#   nix build .#indy89-r36s-portmaster     a PortMaster port: copy to /roms/ports/
+#   nix build .#indy89-r36s-portmaster-zip for PortMaster's autoinstall
 
 { pkgs
 , version
@@ -176,7 +176,7 @@ let
   };
 
   r36s = pkgs.stdenv.mkDerivation {
-    pname = "indy500-r36s";
+    pname = "indy89-r36s";
     inherit version;
     src = source;
     nativeBuildInputs = [ pkgs.cmake ];
@@ -194,8 +194,8 @@ let
       "-DCMAKE_SKIP_RPATH=ON"
       "-DPROJECT_VERSION_FULL=${version}"
       "-DBUILD_TESTING=OFF"
-      "-DINDY500_OPENXR=OFF"
-      "-DINDY500_GLES=ON"
+      "-DINDY89_OPENXR=OFF"
+      "-DINDY89_GLES=ON"
       "-DSDL3_INCLUDE_DIRS=${sdl3}/include"
       "-DSDL3_LIBRARIES=${sdl3}/lib/libSDL3.so"
       "-DZLIB_LIBRARY=${sysroot}/usr/lib/${multiarch}/libz.so"
@@ -205,33 +205,33 @@ let
     dontPatchELF = true;
     dontPatchShebangs = true;
     postInstall = ''
-      ${binutils}/bin/${tp}-strip $out/bin/indy500
+      ${binutils}/bin/${tp}-strip $out/bin/indy89
     '';
     dontStrip = true;
   };
 
   portmaster = pkgs.stdenvNoCC.mkDerivation {
-    pname = "indy500-r36s-portmaster";
+    pname = "indy89-r36s-portmaster";
     inherit version;
     dontUnpack = true;
     dontPatchShebangs = true; # the launcher runs with the device's bash
     dontFixup = true;
     installPhase = ''
-      mkdir -p $out/indy500/libs
-      install -m755 ${r36s}/bin/indy500 $out/indy500/indy500
-      cp -a ${sdl3}/lib/libSDL3.so* $out/indy500/libs/
-      cp ${source}/LICENSES/GPL-3.0-or-later.txt $out/indy500/LICENSE.txt
-      cp ${source}/mk/r36s/Indy500.sh $out/Indy500.sh
-      chmod +x $out/Indy500.sh
+      mkdir -p $out/indy89/libs
+      install -m755 ${r36s}/bin/indy89 $out/indy89/indy89
+      cp -a ${sdl3}/lib/libSDL3.so* $out/indy89/libs/
+      cp ${source}/LICENSES/GPL-3.0-or-later.txt $out/indy89/LICENSE.txt
+      cp ${source}/mk/r36s/Indy89.sh $out/Indy89.sh
+      chmod +x $out/Indy89.sh
       substitute ${source}/mk/r36s/port.json $out/port.json --subst-var-by version ${version}
       cp ${source}/mk/r36s/README.md $out/README.md
     '';
   };
 
-  portmasterZip = pkgs.runCommand "indy500-${version}-r36s-portmaster.zip" { nativeBuildInputs = [ pkgs.zip ]; } ''
+  portmasterZip = pkgs.runCommand "indy89-${version}-r36s-portmaster.zip" { nativeBuildInputs = [ pkgs.zip ]; } ''
     mkdir -p $out
     cd ${portmaster}
-    zip -r -9 $out/indy500.zip .
+    zip -r -9 $out/indy89.zip .
   '';
 
 in {

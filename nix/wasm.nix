@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # The WebAssembly build: the game compiled with Emscripten into a web page
-# (index.html / indy500.html, indy500.js, indy500.wasm). SDL3 and zlib are
+# (index.html / indy89.html, indy89.js, indy89.wasm). SDL3 and zlib are
 # built from source so nothing is downloaded during the build. The page asks
 # for the game disk; it is not part of the package. Drawing is WebGL 2,
 # which is OpenGL ES 3.0.
 #
-#   nix build .#indy500-wasm   the site, in result/
-#   nix run .#indy500-wasm     serve it locally and open a browser
+#   nix build .#indy89-wasm   the site, in result/
+#   nix run .#indy89-wasm     serve it locally and open a browser
 
 { pkgs
 , version
@@ -61,8 +61,8 @@ let
     };
   };
 
-  indy500Wasm = pkgs.stdenv.mkDerivation {
-    pname = "indy500-wasm";
+  indy89Wasm = pkgs.stdenv.mkDerivation {
+    pname = "indy89-wasm";
     inherit version;
     src = source;
     dontConfigure = true;
@@ -70,15 +70,15 @@ let
     nativeBuildInputs = [ emscripten pkgs.cmake pkgs.python3 ];
     buildPhase = ''
       runHook preBuild
-      ${setupEmCache "indy500"}
+      ${setupEmCache "indy89"}
       emcmake cmake -S . -B build \
         -DCMAKE_BUILD_TYPE=Release \
         -DPROJECT_VERSION_FULL='${version}' \
         -DCMAKE_INSTALL_PREFIX=$out \
         -DSDL3_ROOT=${sdl3Wasm} \
         -DZLIB_ROOT=${sdl3Wasm} \
-        -DINDY500_GLES=ON \
-        -DINDY500_OPENXR=OFF \
+        -DINDY89_GLES=ON \
+        -DINDY89_OPENXR=OFF \
         -DBUILD_TESTING=OFF
       cmake --build build --parallel ''${NIX_BUILD_CORES:-1}
       runHook postBuild
@@ -90,7 +90,7 @@ let
     '';
     dontStrip = true;
     meta = {
-      description = "Indianapolis 500 as a web page (WebAssembly)";
+      description = "Indianapolis 500: Spec-89 as a web page (WebAssembly)";
       license = pkgs.lib.licenses.gpl3Plus;
       platforms = pkgs.lib.platforms.linux;
     };
@@ -98,14 +98,14 @@ let
 
   serveApp = {
     type = "app";
-    program = toString (pkgs.writeShellScript "indy500-wasm-serve" ''
-      export PKG=${indy500Wasm}
+    program = toString (pkgs.writeShellScript "indy89-wasm-serve" ''
+      export PKG=${indy89Wasm}
       export PATH=${pkgs.python3}/bin:${pkgs.xdg-utils}/bin:$PATH
       exec bash ${source}/mk/wasm/scripts/serve.sh "$@"
     '');
-    meta.description = "Serve the WebAssembly build of Indianapolis 500 and open it in a browser";
+    meta.description = "Serve the WebAssembly build of Indianapolis 500: Spec-89 and open it in a browser";
   };
 
 in {
-  inherit sdl3Wasm indy500Wasm serveApp;
+  inherit sdl3Wasm indy89Wasm serveApp;
 }

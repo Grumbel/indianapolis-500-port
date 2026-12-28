@@ -1,4 +1,4 @@
-# Indianapolis 500: The Simulation – Linux port
+# Indianapolis 500: Spec-89
 
 Port of the 1990 Amiga version of **Indianapolis 500: The Simulation**
 (Papyrus Design Group / Electronic Arts) to Linux with C++ and SDL3.
@@ -28,7 +28,7 @@ part of this repository and must not be committed. Dumps known to work:
 or, with CMake, SDL3 and zlib installed (`nix develop` provides them):
 
     cmake -B build && cmake --build build
-    ./build/indy500 'Indianapolis 500 ….zip'
+    ./build/indy89 'Indianapolis 500 ….zip'
 
 `--help` lists the options. `--version` prints the version from the `VERSION`
 file. A Nix build of a `-dev` version appends `.<commit count>+g<short hash>`
@@ -65,7 +65,7 @@ without OpenGL.
 
 ### Headset
 
-`indy500 --vr DISK` plays in a headset through OpenXR (SteamVR, Monado,
+`indy89 --vr DISK` plays in a headset through OpenXR (SteamVR, Monado,
 WiVRn): look around freely from the driver's seat, with real depth. Ctrl+R or a press on the right
 stick makes the present position of the head the driver's. See [docs/vr.md](docs/vr.md).
 
@@ -129,12 +129,12 @@ looked up in the original manual. The `[a]` and `[a2]` dumps take any answer.
 ## Saving
 
 **Savestates**: "Save state" and "Load state" in the menu, ten slots with date
-and picture, kept per disk in `$XDG_DATA_HOME/indianapolis500/states/`. They do
+and picture, kept per disk in `$XDG_DATA_HOME/indy89/states/`. They do
 not contain the disk: loading one keeps what the game saved in the meantime.
 
 The game saves to its own disk. The image you pass is never modified; changes
-go to a copy in `$XDG_DATA_HOME/indianapolis500/` (usually
-`~/.local/share/indianapolis500/`), which is used from then on. Delete it to
+go to a copy in `$XDG_DATA_HOME/indy89/` (usually
+`~/.local/share/indy89/`), which is used from then on. Delete it to
 return to the original disk.
 
 ## Other systems
@@ -148,13 +148,13 @@ Builds are published at <https://indy89.github.io/>. The page sources are
 Windows, the R36S and the browser build is published on its own, so one
 failure leaves the previous file for that system in place.
 
-    nix build .#indy500-win64-zip            # indy500-<version>-win64.zip
-    nix build .#indy500-wasm                 # index.html, indy500.js, indy500.wasm
-    nix run .#indy500-wasm                   # serve that page on port 8766
-    nix build .#indy500-r36s-portmaster-zip  # PortMaster zip for the R36S
+    nix build .#indy89-win64-zip            # indy89-<version>-win64.zip
+    nix build .#indy89-wasm                 # index.html, indy89.js, indy89.wasm
+    nix run .#indy89-wasm                   # serve that page on port 8766
+    nix build .#indy89-r36s-portmaster-zip  # PortMaster zip for the R36S
     nix build .#site                         # the whole website, from this tree
 
 The original disk is not in any of these. The web page asks for it and keeps
-it in the browser. On the R36S, put an ADF or a ZIP into `ports/indy500/`
-before starting the port. Windows: `indy500.exe game.zip` from a command
+it in the browser. On the R36S, put an ADF or a ZIP into `ports/indy89/`
+before starting the port. Windows: `indy89.exe game.zip` from a command
 prompt, or drop the file on the program.

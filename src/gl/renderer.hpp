@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Draws the display with OpenGL 3.3, or OpenGL ES 3.0 when built with
-// INDY500_GLES (WebGL 2, the R36S): the 3D view from the track model and a
+// INDY89_GLES (WebGL 2, the R36S): the 3D view from the track model and a
 // snapshot of what moves, everything else from the emulated screen.
 #pragma once
 
@@ -45,7 +45,7 @@ struct Window {
 
 class Renderer {
 public:
-  // Needs a current OpenGL 3.3 core context, or OpenGL ES 3.0 (INDY500_GLES).
+  // Needs a current OpenGL 3.3 core context, or OpenGL ES 3.0 (INDY89_GLES).
   // The same context has to stay current for every other call.
   explicit Renderer(int samples);
   ~Renderer();

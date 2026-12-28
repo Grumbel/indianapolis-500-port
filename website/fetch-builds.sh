@@ -27,7 +27,8 @@ mkdir -p "$dir/versions"
 
 get() { curl -fsSL --retry 3 --retry-delay 2 -o "$2" "$1"; }
 
-# target  file name before <target>.json had "file"  its live-site path
+# target  file name before <target>.json had "file"  its live-site path then
+# (the program was still called indy500)
 targets=(
   "win64 indy500-win64.zip    downloads/indy500-win64.zip"
   "r36s  indy500.zip          downloads/r36s/indy500.zip"
@@ -54,10 +55,8 @@ from_release() {
       return
     fi
     chmod -R u+w "$tmp/wasm" || { fail "$tmp"; return; }
-    local f
-    for f in index.html indy500.js indy500.wasm; do
-      if [ ! -s "$tmp/wasm/$f" ]; then fail "$tmp"; return; fi
-    done
+    # A build from before the rename ships indy500.js and indy500.wasm.
+    if [ ! -s "$tmp/wasm/index.html" ] || ! wasm_page "$tmp/wasm"; then fail "$tmp"; return; fi
     if [ -d "$dir/wasm" ]; then
       chmod -R u+w "$dir/wasm" || true
       rm -rf "$dir/wasm" || { fail "$tmp"; return; }
@@ -70,8 +69,17 @@ from_release() {
   rm -rf "$tmp"
 }
 
-# The live site serves downloads/<file> (r36s: downloads/r36s/indy500.zip);
-# sites from before "file" serve the legacy path.
+# The page is indy89.js and indy89.wasm, or indy500.js and indy500.wasm.
+wasm_page() {
+  local d=$1 base
+  for base in indy89 indy500; do
+    if [ -s "$d/$base.js" ] && [ -s "$d/$base.wasm" ]; then return 0; fi
+  done
+  return 1
+}
+
+# The live site serves downloads/<file> (r36s: downloads/r36s/<file>).
+# Sites from before "file", and from before the rename, use the legacy path.
 from_site() {
   local target=$1 legacy=$2 path=$3 json=$dir/versions/$1.json file tmp f
   if ! get "$site/downloads/versions/$target.json" "$json"; then
@@ -85,17 +93,26 @@ from_site() {
   if [ "$target" = wasm ]; then
     tmp=$(mktemp -d) || { rm -f "$json"; return 1; }
     mkdir -p "$tmp/wasm" || { rm -rf "$tmp"; rm -f "$json"; return 1; }
-    for f in index.html indy500.js indy500.wasm indy500.html; do
-      if [ "$f" = indy500.html ]; then
-        get "$site/wasm/$f" "$tmp/wasm/$f" || rm -f "$tmp/wasm/$f"
-        continue
+    if ! get "$site/wasm/index.html" "$tmp/wasm/index.html"; then
+      rm -rf "$tmp"
+      rm -f "$json"
+      return 1
+    fi
+    local base got=""
+    for base in indy89 indy500; do
+      if get "$site/wasm/$base.js" "$tmp/wasm/$base.js" \
+          && get "$site/wasm/$base.wasm" "$tmp/wasm/$base.wasm"; then
+        get "$site/wasm/$base.html" "$tmp/wasm/$base.html" || rm -f "$tmp/wasm/$base.html"
+        got=$base
+        break
       fi
-      if ! get "$site/wasm/$f" "$tmp/wasm/$f"; then
-        rm -rf "$tmp"
-        rm -f "$json"
-        return 1
-      fi
+      rm -f "$tmp/wasm/$base.js" "$tmp/wasm/$base.wasm"
     done
+    if [ -z "$got" ]; then
+      rm -rf "$tmp"
+      rm -f "$json"
+      return 1
+    fi
     if [ -d "$dir/wasm" ]; then
       chmod -R u+w "$dir/wasm" || true
       rm -rf "$dir/wasm" || { rm -rf "$tmp"; rm -f "$json"; return 1; }
@@ -113,7 +130,9 @@ from_site() {
     rm -f "$json"
     return 1
   fi
-  if [ "$target" != r36s ] && [ "$file" != "$legacy" ]; then
+  if [ "$target" = r36s ]; then
+    path=downloads/r36s/$file
+  elif [ "$file" != "$legacy" ]; then
     path=downloads/$file
   fi
   if ! get "$site/$path" "$dir/$file"; then

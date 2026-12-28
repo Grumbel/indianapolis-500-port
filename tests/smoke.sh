@@ -5,12 +5,12 @@
 # Runs the race scenario headless in NTSC, PAL and with OpenGL and leaves
 # screenshots. The OpenGL run must not change what the emulated machine shows,
 # and a savestate must go on exactly like the run it was made in.
-# Usage: tests/smoke.sh DISK [OUTDIR]     (INDY500 names the program to test)
+# Usage: tests/smoke.sh DISK [OUTDIR]     (INDY89 names the program to test)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 disk=$(realpath "$1")
 out=${2:-$(mktemp -d)}
-indy500=$(realpath "${INDY500:-$here/../build/indy500}")
+indy89=$(realpath "${INDY89:-$here/../build/indy89}")
 pids=()
 for video in ntsc pal opengl; do
   mkdir -p "$out/$video"
@@ -33,7 +33,7 @@ for video in ntsc pal opengl; do
       printf '7909 set fov 110\n7909 glshot fov.ppm 1280x720\n' >> script.txt
       sort -n -s -o script.txt script.txt
     fi
-    timeout 60 "$indy500" "${args[@]}" --script "$script" "$disk"
+    timeout 60 "$indy89" "${args[@]}" --script "$script" "$disk"
     for shot in "${shots[@]}"; do
       # A blank picture has a single colour.
       [ "$(tail -c +16 "$shot.ppm" | xxd -p -c 3 | sort -u | wc -l)" -ge 4 ] \
@@ -55,7 +55,7 @@ done
   # frames. Both must show the same track outside the menu, too.
   printf '10 load race.state\n309 ram loaded.ram\n310 shot loaded.ppm\n310 key Escape\n' > load.txt
   printf '370 glshot pause1.ppm 800x450 smooth\n372 glshot pause2.ppm 800x450 smooth\n373 quit\n' >> load.txt
-  timeout 60 "$indy500" --headless --opengl --no-save --script load.txt "$disk"
+  timeout 60 "$indy89" --headless --opengl --no-save --script load.txt "$disk"
   cmp race.ram loaded.ram
   cmp race2.ppm loaded.ppm
   cmp pause1.ppm pause2.ppm

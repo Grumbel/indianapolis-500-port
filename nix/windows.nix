@@ -5,8 +5,8 @@
 # nixpkgs' own. Anything else the exe imports (the MinGW thread library) is
 # copied from the build's own outputs. zlib is linked in.
 #
-#   nix build .#indy500-win64       the folder
-#   nix build .#indy500-win64-zip   indy500-<version>-win64.zip
+#   nix build .#indy89-win64       the folder
+#   nix build .#indy89-win64-zip   indy89-<version>-win64.zip
 
 { pkgs
 , version
@@ -19,7 +19,7 @@ let
   cc = crossPkgs.stdenv.cc;
 
   game = crossPkgs.stdenv.mkDerivation {
-    pname = "indy500-win64-build";
+    pname = "indy89-win64-build";
     inherit version;
     src = source;
     nativeBuildInputs = [ pkgs.cmake ];
@@ -28,15 +28,15 @@ let
       "-DCMAKE_BUILD_TYPE=Release"
       "-DPROJECT_VERSION_FULL=${version}"
       "-DBUILD_TESTING=OFF"
-      "-DINDY500_OPENXR=OFF"
+      "-DINDY89_OPENXR=OFF"
       "-DSDL3_DIR=${crossPkgs.sdl3.dev}/lib/cmake/SDL3"
     ];
   };
 
   # The folder to ship: the program, the DLLs it imports, the licence, a note.
-  win64 = pkgs.runCommand "indy500-win64-${version}" { } ''
+  win64 = pkgs.runCommand "indy89-win64-${version}" { } ''
     mkdir -p $out
-    cp ${game}/bin/indy500.exe $out/
+    cp ${game}/bin/indy89.exe $out/
     objdump=${cc}/bin/${cc.targetPrefix}objdump
     # SDL3.dll is in sdl3's "out" output; the default output is "lib".
     roots="${crossPkgs.sdl3.out} ${crossPkgs.sdl3.dev} ${crossPkgs.zlib} ${crossPkgs.windows.mcfgthreads} ${cc.cc}"
@@ -67,30 +67,30 @@ let
         seen="$seen$dll "
         system_dll "$dll" && continue
         path=$(find_dll "$dll") || {
-          echo "indy500: the Windows build imports $dll, which is not in the MinGW outputs" >&2
+          echo "indy89: the Windows build imports $dll, which is not in the MinGW outputs" >&2
           exit 1
         }
         cp "$path" "$out/$(basename "$path")"
         copy_imports "$path"
       done < <("$objdump" -p "$file" | awk '/DLL Name/{print $3}')
     }
-    copy_imports $out/indy500.exe
+    copy_imports $out/indy89.exe
     cp ${source}/LICENSES/GPL-3.0-or-later.txt $out/COPYING.txt
     cat > $out/README.txt <<EOF
-    Indianapolis 500: The Simulation ${version}
+    Indianapolis 500: Spec-89 ${version}
     A port of the 1990 Amiga game. The original disk is not included.
 
     From a command prompt, in this folder:
 
-      indy500.exe game.zip
+      indy89.exe game.zip
 
     game.zip is the original disk as an ADF image, or a ZIP file with one
-    inside. Dragging the file onto indy500.exe does the same. Arrow keys or
+    inside. Dragging the file onto indy89.exe does the same. Arrow keys or
     a gamepad drive. F12 opens the port menu, F11 switches to fullscreen.
 
     Changes to the disk and savestates are kept in
-    %LOCALAPPDATA%\\indianapolis500. Settings are kept in
-    %APPDATA%\\indianapolis500.
+    %LOCALAPPDATA%\\indy89. Settings are kept in
+    %APPDATA%\\indy89.
 
     Licence: GPL-3.0-or-later (COPYING.txt).
     Source: https://github.com/Grumbel/indianapolis-500-port
@@ -98,12 +98,12 @@ let
     sed -i 's/^    //; s/$/\r/' $out/README.txt
   '';
 
-  win64Zip = pkgs.runCommand "indy500-${version}-win64.zip" { nativeBuildInputs = [ pkgs.zip ]; } ''
+  win64Zip = pkgs.runCommand "indy89-${version}-win64.zip" { nativeBuildInputs = [ pkgs.zip ]; } ''
     mkdir -p $out
     work=$(mktemp -d)
-    cp -r --no-preserve=mode ${win64} "$work/indy500-${version}-win64"
+    cp -r --no-preserve=mode ${win64} "$work/indy89-${version}-win64"
     cd "$work"
-    zip -r -9 $out/indy500-${version}-win64.zip indy500-${version}-win64
+    zip -r -9 $out/indy89-${version}-win64.zip indy89-${version}-win64
   '';
 
 in {

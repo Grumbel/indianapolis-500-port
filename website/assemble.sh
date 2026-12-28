@@ -20,7 +20,12 @@ for t in "${targets[@]}"; do
   test -s "$src/versions/$t.json" || { echo "assemble: missing $src/versions/$t.json" >&2; exit 1; }
   test -n "$(file "$t")" || { echo "assemble: $t.json names no file" >&2; exit 1; }
 done
-for f in "$(file win64)" "$(file r36s)" wasm/index.html wasm/indy500.js wasm/indy500.wasm; do
+wasm_js=""
+for base in indy89 indy500; do
+  if [ -s "$src/wasm/$base.js" ] && [ -s "$src/wasm/$base.wasm" ]; then wasm_js=$base; fi
+done
+test -n "$wasm_js" || { echo "assemble: wasm page is missing its program" >&2; exit 1; }
+for f in "$(file win64)" "$(file r36s)" wasm/index.html "wasm/$wasm_js.js" "wasm/$wasm_js.wasm"; do
   test -s "$src/$f" || { echo "assemble: missing $src/$f" >&2; exit 1; }
 done
 
@@ -30,8 +35,8 @@ cp "$site/404.html" "$out/404.html"
 # collide. The page links it through @file-win64@.
 cp "$src/$(file win64)" "$out/downloads/$(file win64)"
 # PortMaster expects the zip under the name its port.json gives.
-cp "$src/$(file r36s)" "$out/downloads/r36s/indy500.zip"
-# The Emscripten page loads indy500.js and indy500.wasm next to itself.
+cp "$src/$(file r36s)" "$out/downloads/r36s/indy89.zip"
+# The Emscripten page loads its .js and .wasm next to itself.
 cp -r "$src/wasm/." "$out/wasm/"
 if grep -q coi-sw.js "$out/wasm/index.html" && ! test -s "$out/wasm/coi-sw.js"; then
   echo "assemble: wasm/index.html registers coi-sw.js, but the build lacks it" >&2

@@ -111,21 +111,21 @@ struct Settings {
   }
 };
 
-// $XDG_<name>_HOME/indianapolis500, or below the home directory; empty if unknown.
+// $XDG_<name>_HOME/indy89, or below the home directory; empty if unknown.
 // On Windows the two XDG names map to %APPDATA% and %LOCALAPPDATA%.
 inline std::filesystem::path user_dir(const char* variable, const char* fallback) {
   if (const char* xdg = std::getenv(variable); xdg && *xdg)
-    return std::filesystem::path(xdg) / "indianapolis500";
+    return std::filesystem::path(xdg) / "indy89";
 #ifdef _WIN32
   (void)fallback;
   const bool config = std::string(variable) == "XDG_CONFIG_HOME";
   const char* win = std::getenv(config ? "APPDATA" : "LOCALAPPDATA");
   if (!win || !*win) win = std::getenv("APPDATA");
   if (!win || !*win) win = std::getenv("USERPROFILE");
-  if (win && *win) return std::filesystem::path(win) / "indianapolis500";
+  if (win && *win) return std::filesystem::path(win) / "indy89";
 #else
   if (const char* home = std::getenv("HOME"); home && *home)
-    return std::filesystem::path(home) / fallback / "indianapolis500";
+    return std::filesystem::path(home) / fallback / "indy89";
 #endif
   return {};
 }

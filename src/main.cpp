@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Indianapolis 500: The Simulation -- SDL3 front end.
+// Indianapolis 500: Spec-89 -- SDL3 front end.
 
 // Before every include. keymap.hpp includes SDL3/SDL.h, and SDL otherwise
 // renames main() to SDL_main. On Windows that makes the startup call WinMain.
@@ -60,12 +60,12 @@ namespace {
 // The web build keeps saves in IndexedDB (the page mounts it). No-op elsewhere.
 void persist_files() {
 #ifdef __EMSCRIPTEN__
-  EM_ASM({ FS.syncfs(false, function(err) { if (err) console.warn("indy500: saving failed", err); }); });
+  EM_ASM({ FS.syncfs(false, function(err) { if (err) console.warn("indy89: saving failed", err); }); });
 #endif
 }
 
 constexpr int AUDIO_RATE = 48000;
-constexpr const char* TITLE = "Indianapolis 500: The Simulation";
+constexpr const char* TITLE = "Indianapolis 500: Spec-89";
 
 struct Options {
   amiga::Machine::Config machine;
@@ -79,7 +79,7 @@ struct Options {
 
 void usage(FILE* out) {
   fprintf(out,
-          "Usage: indy500 [options] DISK\n"
+          "Usage: indy89 [options] DISK\n"
           "\n"
           "DISK is the original game disk, an ADF image or a ZIP file with one inside.\n"
           "\n"
@@ -95,7 +95,7 @@ void usage(FILE* out) {
           "  --vr               play in a headset (OpenXR, see docs/vr.md)\n"
           "  --msaa N           antialiasing samples (1-16, default 8)\n"
           "  --save-dir DIR     where changes to the disk and savestates are kept\n"
-          "                     (default: $XDG_DATA_HOME/indianapolis500)\n"
+          "                     (default: $XDG_DATA_HOME/indy89)\n"
           "  --no-save          discard changes to the disk\n"
           "  --version          print the version and exit\n"
           "\n"
@@ -157,7 +157,7 @@ public:
     std::string error;
     image = amiga::load_disk_image(opt.disk, error);
     if (image.empty()) {
-      fprintf(stderr, "indy500: %s: %s\n", opt.disk.c_str(), error.c_str());
+      fprintf(stderr, "indy89: %s: %s\n", opt.disk.c_str(), error.c_str());
       return false;
     }
     checksum_ = uint32_t(crc32(0, image.data(), uInt(image.size())));
@@ -171,7 +171,7 @@ public:
     if (!fs::exists(path_)) return true;
     std::vector<uint8_t> saved = amiga::load_disk_image(path_.string(), error);
     if (saved.empty()) {
-      fprintf(stderr, "indy500: %s: %s\n", path_.string().c_str(), error.c_str());
+      fprintf(stderr, "indy89: %s: %s\n", path_.string().c_str(), error.c_str());
       return false;
     }
     image = std::move(saved);
@@ -191,7 +191,7 @@ public:
     out.write(reinterpret_cast<const char*>(floppy.image().data()), std::streamsize(floppy.image().size()));
     out.close();
     if (out) fs::rename(tmp, path_, ec);
-    if (!out || ec) fprintf(stderr, "indy500: cannot save the disk to %s\n", path_.string().c_str());
+    if (!out || ec) fprintf(stderr, "indy89: cannot save the disk to %s\n", path_.string().c_str());
     else persist_files();
   }
 
@@ -227,21 +227,21 @@ public:
 
   bool init() {
     SDL_SetMainReady();
-#ifdef INDY500_GLES
+#ifdef INDY89_GLES
     // Mali (ArkOS on the R36S) and WebGL: an ES context, not desktop GL.
     // Set before SDL_Init so the video driver does not try GLX.
     SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
 #endif
     if (!opt_.script.empty() && !load_script(opt_.script, script_)) {
-      fprintf(stderr, "indy500: cannot read %s\n", opt_.script.c_str());
+      fprintf(stderr, "indy89: cannot read %s\n", opt_.script.c_str());
       return false;
     }
     if (!opt_.wav.empty() && !wav_.open(opt_.wav)) {
-      fprintf(stderr, "indy500: cannot write %s\n", opt_.wav.c_str());
+      fprintf(stderr, "indy89: cannot write %s\n", opt_.wav.c_str());
       return false;
     }
     if (opt_.vr && (opt_.headless || opt_.opengl == 0)) {
-      fprintf(stderr, "indy500: --vr needs a window and OpenGL\n");
+      fprintf(stderr, "indy89: --vr needs a window and OpenGL\n");
       return false;
     }
     use_gl_ = opt_.opengl < 0 ? !opt_.headless : opt_.opengl != 0;
@@ -264,7 +264,7 @@ public:
     const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | (opt_.fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
     if (use_gl_ && !open_gl_window(flags)) {
       if (opt_.opengl > 0 || opt_.vr) return false;
-      fprintf(stderr, "indy500: continuing without OpenGL\n");
+      fprintf(stderr, "indy89: continuing without OpenGL\n");
       scene_.reset();
       gl_.reset();
       if (context_) SDL_GL_DestroyContext(context_);
@@ -277,10 +277,10 @@ public:
     if (opt_.vr) {
       vr_ = std::make_unique<gl::Vr>();
       if (const std::string error = vr_->init(); !error.empty()) {
-        fprintf(stderr, "indy500: --vr: %s\n", error.c_str());
+        fprintf(stderr, "indy89: --vr: %s\n", error.c_str());
         return false;
       }
-      printf("indy500: headset: %s\n", vr_->description().c_str());
+      printf("indy89: headset: %s\n", vr_->description().c_str());
       fflush(stdout);
     }
     SDL_AudioSpec want{};
@@ -291,7 +291,7 @@ public:
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
     audio_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, nullptr, nullptr);
     if (audio_) SDL_ResumeAudioStreamDevice(audio_);
-    else fprintf(stderr, "indy500: no sound: %s\n", SDL_GetError());
+    else fprintf(stderr, "indy89: no sound: %s\n", SDL_GetError());
     next_frame_ = SDL_GetPerformanceCounter();
     return true;
   }
@@ -314,7 +314,7 @@ private:
   }
 
   bool open_gl_window(SDL_WindowFlags flags) {
-#ifdef INDY500_GLES
+#ifdef INDY89_GLES
     // ES 3.0 is this renderer's OpenGL 3.3 (texture arrays, integer attributes,
     // multisample resolve). Do not pin channel sizes: that has failed to
     // create an EGL surface on ArkOS.
@@ -330,7 +330,7 @@ private:
     if (!win_) return sdl_error("SDL_CreateWindow");
     context_ = SDL_GL_CreateContext(win_);
     if (!context_) return sdl_error(
-#ifdef INDY500_GLES
+#ifdef INDY89_GLES
         "OpenGL ES 3.0"
 #else
         "OpenGL 3.3"
@@ -340,7 +340,7 @@ private:
     scene_ = std::make_unique<game::SceneCapture>(m_);
     gl_ = std::make_unique<gl::Renderer>(opt_.msaa);
     if (gl_->ok()) return true;
-    fprintf(stderr, "indy500: OpenGL: %s\n", gl_->error().c_str());
+    fprintf(stderr, "indy89: OpenGL: %s\n", gl_->error().c_str());
     return false;
   }
 
@@ -606,7 +606,7 @@ private:
 
   void open_about() {
     MenuPage page{"ABOUT", {}};
-    page.items.push_back({.text = "Version", .value = [] { return std::string(INDY500_VERSION); }});
+    page.items.push_back({.text = "Version", .value = [] { return std::string(INDY89_VERSION); }});
     page.items.push_back({.text = "Back", .select = [this] { menu_.pop(); }});
     menu_.push(std::move(page));
   }
@@ -930,7 +930,7 @@ private:
     }
   }
   static bool sdl_error(const char* what) {
-    fprintf(stderr, "indy500: %s: %s\n", what, SDL_GetError());
+    fprintf(stderr, "indy89: %s: %s\n", what, SDL_GetError());
     return false;
   }
 
@@ -1478,7 +1478,7 @@ private:
       } else if (e.cmd == "lmb" || e.cmd == "rmb") {
         m_.mouse_button(e.cmd == "rmb", num(0) != 0);
       } else if (e.cmd == "shot") {
-        if (!write_ppm(arg(0), m_.framebuffer(), amiga::FB_W, amiga::FB_H, 2)) fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
+        if (!write_ppm(arg(0), m_.framebuffer(), amiga::FB_W, amiga::FB_H, 2)) fprintf(stderr, "indy89: cannot write %s\n", arg(0).c_str());
       } else if (e.cmd == "glshot") {
         if (!gl_) { bad_script(e); return; }
         int w = 320 * opt_.scale, h = 240 * opt_.scale;
@@ -1489,11 +1489,11 @@ private:
         gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
         const game::Snapshot now = timeline_.at(smooth);
         if (!write_ppm(arg(0), gl_->picture(m_, *scene_, timeline_.empty() ? nullptr : &now, look(), window(), w, h), w, h, 1))
-          fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
+          fprintf(stderr, "indy89: cannot write %s\n", arg(0).c_str());
       } else if (e.cmd == "vrshot") {
         if (!gl_) { bad_script(e); return; }
         auto degrees = [&arg](size_t i) { return float(std::atof(arg(i).c_str())); };
-        if (!write_eyes(arg(0), degrees(1), degrees(2), degrees(3))) fprintf(stderr, "indy500: cannot write %s\n", arg(0).c_str());
+        if (!write_eyes(arg(0), degrees(1), degrees(2), degrees(3))) fprintf(stderr, "indy89: cannot write %s\n", arg(0).c_str());
       } else if (e.cmd == "pad") {
         auto value = [&arg](size_t i) { return float(std::atof(arg(i).c_str())); };
         controls_.set(value(0), value(1), value(2));
@@ -1506,7 +1506,7 @@ private:
         if (arg(1) != "down") pad_button(b, false);
       } else if (e.cmd == "save" || e.cmd == "load") {
         const std::string error = e.cmd == "save" ? write_state(arg(0), m_, store_.checksum()) : load_state(arg(0));
-        if (!error.empty()) { fprintf(stderr, "indy500: %s\n", error.c_str()); bad_script(e); return; }
+        if (!error.empty()) { fprintf(stderr, "indy89: %s\n", error.c_str()); bad_script(e); return; }
       } else if (e.cmd == "menu") {
         Menu::Key k;
         if (arg(0) == "toggle") toggle_menu();
@@ -1541,7 +1541,7 @@ private:
   }
 
   void bad_script(const ScriptEvent& e) {
-    fprintf(stderr, "indy500: bad script event: %s %s\n", e.cmd.c_str(), e.args.empty() ? "" : e.args[0].c_str());
+    fprintf(stderr, "indy89: bad script event: %s %s\n", e.cmd.c_str(), e.args.empty() ? "" : e.args[0].c_str());
     quit_ = true;
   }
 
@@ -1602,7 +1602,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
     std::string a = argv[i];
     auto value = [&]() -> std::string {
       if (i + 1 < argc) return argv[++i];
-      fprintf(stderr, "indy500: %s needs a value\n", a.c_str());
+      fprintf(stderr, "indy89: %s needs a value\n", a.c_str());
       std::exit(2);
     };
     auto number = [&]() {
@@ -1610,13 +1610,13 @@ bool parse_args(int argc, char** argv, Options& opt) {
       char* end = nullptr;
       long n = std::strtol(v.c_str(), &end, 10);
       if (v.empty() || *end || n < 1 || n > 1000000000) {
-        fprintf(stderr, "indy500: bad number for %s: %s\n", a.c_str(), v.c_str());
+        fprintf(stderr, "indy89: bad number for %s: %s\n", a.c_str(), v.c_str());
         std::exit(2);
       }
       return int(n);
     };
     if (a == "-h" || a == "--help") { usage(stdout); std::exit(0); }
-    else if (a == "--version") { std::printf("indy500 %s\n", INDY500_VERSION); std::exit(0); }
+    else if (a == "--version") { std::printf("indy89 %s\n", INDY89_VERSION); std::exit(0); }
     else if (a == "--pal") opt.machine.video = amiga::Video::PAL;
     else if (a == "--cpu-speed") opt.cpu_speed = std::min(number(), amiga::MAX_CPU_SPEED);
     else if (a == "--disk-speed") opt.machine.disk_speed = number();
@@ -1634,7 +1634,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
     else if (a == "--frames") opt.frames = number();
     else if (a == "--wav") opt.wav = value();
     else if (a == "--verbose") opt.machine.verbose = true;
-    else if (a.size() > 1 && a[0] == '-') { fprintf(stderr, "indy500: unknown option %s\n", a.c_str()); return false; }
+    else if (a.size() > 1 && a[0] == '-') { fprintf(stderr, "indy89: unknown option %s\n", a.c_str()); return false; }
     else if (opt.disk.empty()) opt.disk = a;
     else return false;
   }
@@ -1654,7 +1654,7 @@ int main(int argc, char** argv) {
   if (!store.open(opt, image)) return 1;
   auto machine = std::make_unique<amiga::Machine>(opt.machine);
   if (!machine->boot(std::move(image))) {
-    fprintf(stderr, "indy500: %s is not a bootable Amiga disk\n", opt.disk.c_str());
+    fprintf(stderr, "indy89: %s is not a bootable Amiga disk\n", opt.disk.c_str());
     return 1;
   }
   Frontend frontend(opt, *machine, store);

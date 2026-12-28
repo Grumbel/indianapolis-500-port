@@ -15,7 +15,7 @@ if(NOT _project_version_cmake)
   message(FATAL_ERROR "VERSION must start with a numeric version, got '${PROJECT_VERSION_FULL}'")
 endif()
 
-project(indianapolis500 VERSION ${_project_version_cmake} LANGUAGES CXX)
+project(indy89 VERSION ${_project_version_cmake} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,11 +33,11 @@ include(GNUInstallDirs)
 # attributes, texelFetch nor a fragment depth. WebGL 2 and the R36S Mali-G31
 # provide ES 3.0. Emscripten always uses it.
 if(EMSCRIPTEN)
-  set(INDY500_GLES_DEFAULT ON)
+  set(INDY89_GLES_DEFAULT ON)
 else()
-  set(INDY500_GLES_DEFAULT OFF)
+  set(INDY89_GLES_DEFAULT OFF)
 endif()
-option(INDY500_GLES "Use OpenGL ES 3.0 instead of OpenGL 3.3" ${INDY500_GLES_DEFAULT})
+option(INDY89_GLES "Use OpenGL ES 3.0 instead of OpenGL 3.3" ${INDY89_GLES_DEFAULT})
 
 if(EMSCRIPTEN)
   # SDL3 and zlib are static builds (see nix/wasm.nix). Emscripten's toolchain
@@ -55,7 +55,7 @@ if(EMSCRIPTEN)
   set_target_properties(ZLIB::ZLIB PROPERTIES IMPORTED_LOCATION "${ZLIB_ROOT}/lib/libz.a"
                         INTERFACE_INCLUDE_DIRECTORIES "${ZLIB_ROOT}/include")
   set(BUILD_TESTING OFF CACHE BOOL "No tests in the WebAssembly build" FORCE)
-  set(INDY500_OPENXR OFF CACHE BOOL "No headsets in the WebAssembly build" FORCE)
+  set(INDY89_OPENXR OFF CACHE BOOL "No headsets in the WebAssembly build" FORCE)
 elseif(NOT SDL3_LIBRARIES)
   # A cross build whose SDL3 is not a CMake package passes SDL3_INCLUDE_DIRS
   # and SDL3_LIBRARIES (see nix/r36s.nix).
@@ -92,40 +92,40 @@ add_library(game STATIC
 target_link_libraries(game PUBLIC amiga)
 target_compile_options(game PRIVATE -Wall -Wextra)
 
-add_executable(indy500 src/main.cpp src/gl/renderer.cpp src/gl/vr.cpp)
-target_include_directories(indy500 PRIVATE ${SDL3_INCLUDE_DIRS})
-target_compile_options(indy500 PRIVATE -Wall -Wextra)
-target_compile_definitions(indy500 PRIVATE INDY500_VERSION="${PROJECT_VERSION_FULL}")
-target_link_libraries(indy500 PRIVATE game ${SDL3_LIBRARIES})
-message(STATUS "indy500 ${PROJECT_VERSION_FULL}")
-if(INDY500_GLES)
-  target_compile_definitions(indy500 PRIVATE INDY500_GLES=1)
+add_executable(indy89 src/main.cpp src/gl/renderer.cpp src/gl/vr.cpp)
+target_include_directories(indy89 PRIVATE ${SDL3_INCLUDE_DIRS})
+target_compile_options(indy89 PRIVATE -Wall -Wextra)
+target_compile_definitions(indy89 PRIVATE INDY89_VERSION="${PROJECT_VERSION_FULL}")
+target_link_libraries(indy89 PRIVATE game ${SDL3_LIBRARIES})
+message(STATUS "indy89 ${PROJECT_VERSION_FULL}")
+if(INDY89_GLES)
+  target_compile_definitions(indy89 PRIVATE INDY89_GLES=1)
   message(STATUS "OpenGL ES 3.0")
 endif()
 if(WIN32)
   # A console program, so a missing disk is reported. The GCC runtime linked
   # in; SDL3.dll still has to sit beside the exe.
-  target_compile_definitions(indy500 PRIVATE _WIN32_WINNT=0x0601) # Windows 7 and later
+  target_compile_definitions(indy89 PRIVATE _WIN32_WINNT=0x0601) # Windows 7 and later
   if(MINGW)
     # Console subsystem: a missing disk has to be readable in the terminal.
-    target_link_options(indy500 PRIVATE -static-libgcc -static-libstdc++ -mconsole)
+    target_link_options(indy89 PRIVATE -static-libgcc -static-libstdc++ -mconsole)
   endif()
 endif()
 
 # Headsets (--vr), where the OpenXR loader is installed.
 find_package(OpenXR CONFIG QUIET)
-option(INDY500_OPENXR "Support headsets through OpenXR" ${OpenXR_FOUND})
-if(INDY500_OPENXR)
+option(INDY89_OPENXR "Support headsets through OpenXR" ${OpenXR_FOUND})
+if(INDY89_OPENXR)
   find_package(OpenXR CONFIG REQUIRED)
-  target_compile_definitions(indy500 PRIVATE INDY500_OPENXR=1)
-  target_link_libraries(indy500 PRIVATE OpenXR::openxr_loader ${CMAKE_DL_LIBS})
+  target_compile_definitions(indy89 PRIVATE INDY89_OPENXR=1)
+  target_link_libraries(indy89 PRIVATE OpenXR::openxr_loader ${CMAKE_DL_LIBS})
 endif()
-message(STATUS "OpenXR (--vr): ${INDY500_OPENXR}")
+message(STATUS "OpenXR (--vr): ${INDY89_OPENXR}")
 
 if(EMSCRIPTEN)
-  # The web page: indy500.html (also as index.html) with its .js and .wasm.
-  set_target_properties(indy500 PROPERTIES SUFFIX ".html")
-  target_link_options(indy500 PRIVATE
+  # The web page: indy89.html (also as index.html) with its .js and .wasm.
+  set_target_properties(indy89 PROPERTIES SUFFIX ".html")
+  target_link_options(indy89 PRIVATE
     --shell-file ${CMAKE_CURRENT_SOURCE_DIR}/mk/wasm/shell.html
     -sALLOW_MEMORY_GROWTH=1
     # Emscripten 6 makes growable memory a resizable ArrayBuffer, which
@@ -140,17 +140,17 @@ if(EMSCRIPTEN)
     -sINVOKE_RUN=0
     "-sEXPORTED_RUNTIME_METHODS=FS,callMain"
     -sENVIRONMENT=web)
-  set_property(TARGET indy500 APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mk/wasm/shell.html)
-  set(_web ${CMAKE_CURRENT_BINARY_DIR}/indy500)
+  set_property(TARGET indy89 APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mk/wasm/shell.html)
+  set(_web ${CMAKE_CURRENT_BINARY_DIR}/indy89)
   install(FILES ${_web}.html ${_web}.js ${_web}.wasm DESTINATION .)
   install(FILES ${_web}.html DESTINATION . RENAME index.html)
 else()
-  install(TARGETS indy500 DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(TARGETS indy89 DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 if(BUILD_TESTING)
   add_test(NAME version
-    COMMAND ${CMAKE_COMMAND} -DCMD=$<TARGET_FILE:indy500> -DEXPECTED=${PROJECT_VERSION_FULL}
+    COMMAND ${CMAKE_COMMAND} -DCMD=$<TARGET_FILE:indy89> -DEXPECTED=${PROJECT_VERSION_FULL}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_version.cmake)
 
   # 68000 conformance: build/cpu_sst <suite>/v1/*.json.bin

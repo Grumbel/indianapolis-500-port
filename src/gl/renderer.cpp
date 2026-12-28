@@ -6,7 +6,7 @@
 #include "game/car_model.hpp"
 
 #include <SDL3/SDL.h>
-#ifdef INDY500_GLES
+#ifdef INDY89_GLES
 // ES 3.0, not the desktop headers: WebGL 2 and the R36S. ES 2.0's header
 // lacks texture arrays, integer attributes and the sized formats used below.
 #include <GLES3/gl3.h>
@@ -57,13 +57,13 @@ struct Functions {
   GL_FUNCTIONS_1(X)
 #undef X
   // Desktop GL takes a double. ES only has glClearDepthf.
-#ifdef INDY500_GLES
+#ifdef INDY89_GLES
   void (*ClearDepthf)(float) = nullptr;
 #else
   void (*ClearDepth)(double) = nullptr;
 #endif
   void clear_depth(float z) const {
-#ifdef INDY500_GLES
+#ifdef INDY89_GLES
     ClearDepthf(z);
 #else
     ClearDepth(z);
@@ -78,7 +78,7 @@ struct Functions {
     if (!(name = reinterpret_cast<decltype(name)>(SDL_GL_GetProcAddress("gl" #name)))) return "gl" #name;
     GL_FUNCTIONS_1(X)
 #undef X
-#ifdef INDY500_GLES
+#ifdef INDY89_GLES
     if (!(ClearDepthf = reinterpret_cast<void (*)(float)>(SDL_GL_GetProcAddress("glClearDepthf")))) return "glClearDepthf";
 #else
     if (!(ClearDepth = reinterpret_cast<void (*)(double)>(SDL_GL_GetProcAddress("glClearDepth")))) return "glClearDepth";
@@ -91,7 +91,7 @@ struct Functions {
 // spelled out. ES 2.0 is not: the shaders use integer attributes, texture
 // arrays, texelFetch and a fragment depth.
 const char* glsl_header(bool fragment) {
-#ifdef INDY500_GLES
+#ifdef INDY89_GLES
   return fragment
              ? "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler2DArray;\n"
              : "#version 300 es\nprecision highp float;\nprecision highp int;\n";
@@ -320,7 +320,7 @@ uint32_t rgb(uint16_t c) {
 // Pictures are kept as 0xAARRGGBB. Desktop GL uploads that with BGRA; ES and
 // WebGL only take RGBA bytes, so the red and blue bytes are exchanged.
 void upload_rgba(int w, int h, const uint32_t* pixels) {
-#ifdef INDY500_GLES
+#ifdef INDY89_GLES
   std::vector<uint32_t> rgba;
   const void* data = nullptr;
   if (pixels) {
@@ -335,7 +335,7 @@ void upload_rgba(int w, int h, const uint32_t* pixels) {
 }
 
 void upload_rgba_layers(int w, int h, int layers, const uint32_t* pixels) {
-#ifdef INDY500_GLES
+#ifdef INDY89_GLES
   std::vector<uint32_t> rgba(pixels, pixels + size_t(w) * size_t(h) * size_t(layers));
   for (uint32_t& c : rgba) c = (c & 0xFF00FF00u) | ((c & 0x00FF0000u) >> 16) | ((c & 0x000000FFu) << 16);
   f.TexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, w, h, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
@@ -406,7 +406,7 @@ Renderer::Renderer(int samples) : samples_(samples) {
   f.GetError();  // not supported
   if (anisotropy > 1) f.TexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY */, std::min(anisotropy, 16.0f));
   f.GetError();
-#ifndef INDY500_GLES
+#ifndef INDY89_GLES
   // Not in OpenGL ES. A little sharper than the mip chain on desktop.
   f.TexParameterf(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_LOD_BIAS, -0.8f);
 #endif
@@ -1054,7 +1054,7 @@ std::vector<uint32_t> Renderer::read() const {
   const int w = w_, h = h_;
   std::vector<uint32_t> flipped(size_t(w) * size_t(h)), out(flipped.size());
   f.BindFramebuffer(GL_FRAMEBUFFER, resolved_.fbo);
-#ifdef INDY500_GLES
+#ifdef INDY89_GLES
   f.ReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, flipped.data());
   for (uint32_t& c : flipped) c = (c & 0xFF00FF00u) | ((c & 0x00FF0000u) >> 16) | ((c & 0x000000FFu) << 16);
 #else

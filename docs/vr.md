@@ -1,6 +1,6 @@
 # Playing in a headset (`--vr`)
 
-    indy500 --vr DISK
+    indy89 --vr DISK
 
 Needs a program built with the OpenXR loader (CMake says `OpenXR (--vr): ON`; the Nix
 package has it) and a running OpenXR runtime with OpenGL: SteamVR, Monado,
@@ -64,7 +64,7 @@ having the focus, the keyboard does not. The controllers of the headset are not 
 - The whole session with Monado's simulated headset and no display (its standard input must be a pipe):
 
       sleep 1000 | XRT_COMPOSITOR_NULL=1 monado-service &
-      SDL_VIDEODRIVER=offscreen XR_RUNTIME_JSON=.../share/openxr/1/openxr_monado.json indy500 --vr DISK
+      SDL_VIDEODRIVER=offscreen XR_RUNTIME_JSON=.../share/openxr/1/openxr_monado.json indy89 --vr DISK
 
   Done with Monado 25.1 for EGL and GLX (Xvfb): the race runs at full speed,
   clean exit. **Not yet seen in a real headset, nor tried with SteamVR.**

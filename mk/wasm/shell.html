@@ -7,7 +7,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-  <title>Indianapolis 500: The Simulation</title>
+  <title>Indianapolis 500: Spec-89</title>
   <style>
     html, body {
       margin: 0; padding: 0; height: 100%;
@@ -123,7 +123,7 @@
       FS.writeFile(path, bytes);
       statusElement.textContent = 'Saving the disk in this browser…';
       FS.syncfs(false, function(err) {
-        if (err) console.warn('indy500: storing the disk failed', err);
+        if (err) console.warn('indy89: storing the disk failed', err);
         launch(path);
       });
     }
@@ -137,10 +137,10 @@
     function mountData() {
       FS.mkdirTree('/data');
       FS.mount(FS.filesystems.IDBFS, {}, '/data');
-      Module.addRunDependency('indy500-data');
+      Module.addRunDependency('indy89-data');
       FS.syncfs(true, function(err) {
-        if (err) console.warn('indy500: loading saves failed', err);
-        Module.removeRunDependency('indy500-data');
+        if (err) console.warn('indy89: loading saves failed', err);
+        Module.removeRunDependency('indy89-data');
         showPicker();
       });
     }

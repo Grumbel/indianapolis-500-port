@@ -29,9 +29,9 @@ let
   # PortMaster installs the R36S zip under the name its port.json gives.
   fileVersion = lib.replaceStrings [ "+" ] [ "-" ] version;
   files = {
-    win64 = "indy500-${fileVersion}-windows-x86_64.zip";
-    r36s = "indy500.zip";
-    wasm = "indy500-${fileVersion}-wasm32.tar.gz";
+    win64 = "indy89-${fileVersion}-windows-x86_64.zip";
+    r36s = "indy89.zip";
+    wasm = "indy89-${fileVersion}-wasm32.tar.gz";
   };
 
   metaJson = target: pkgs.writeText "${target}.json" (builtins.toJSON {
@@ -41,7 +41,7 @@ let
     revCount = self.revCount or 0;
   });
 
-  release = target: install: pkgs.runCommand "indy500-release-${target}" {
+  release = target: install: pkgs.runCommand "indy89-release-${target}" {
     nativeBuildInputs = [ pkgs.gnutar pkgs.gzip ];
   } ''
     mkdir $out
@@ -52,20 +52,20 @@ let
 
   releases = {
     win64 = release "win64" ''
-      cp ${packages.indy500-win64-zip}/*.zip "$file"
+      cp ${packages.indy89-win64-zip}/*.zip "$file"
     '';
     r36s = release "r36s" ''
-      cp ${packages.indy500-r36s-portmaster-zip}/indy500.zip "$file"
+      cp ${packages.indy89-r36s-portmaster-zip}/indy89.zip "$file"
     '';
     # The browser edition is a directory; the release keeps it as one file.
     wasm = release "wasm" ''
-      tar -C ${packages.indy500-wasm} --sort=name --mtime=@${toString lastModified} \
+      tar -C ${packages.indy89-wasm} --sort=name --mtime=@${toString lastModified} \
         --owner=0 --group=0 --numeric-owner --mode=u+w -ch . | gzip -9n > "$file"
     '';
   };
 
   # The layout fetch-builds.sh produces, from the release assets above.
-  siteBuilds = pkgs.runCommand "indy500-site-builds" {
+  siteBuilds = pkgs.runCommand "indy89-site-builds" {
     nativeBuildInputs = [ pkgs.gnutar pkgs.gzip ];
   } ''
     mkdir -p $out/versions $out/wasm
@@ -77,7 +77,7 @@ let
     tar -C $out/wasm -xzf ${releases.wasm}/${files.wasm}
   '';
 
-  site = pkgs.runCommand "indy500-site-${fileVersion}" {
+  site = pkgs.runCommand "indy89-site-${fileVersion}" {
     nativeBuildInputs = [ pkgs.jq ];
   } ''
     bash ${website}/assemble.sh ${siteBuilds} $out
@@ -93,7 +93,7 @@ in {
     // lib.mapAttrs' (t: drv: lib.nameValuePair "release-${t}" drv) releases;
 
   apps = {
-    site-from-release = app "indy500-site-from-release"
+    site-from-release = app "indy89-site-from-release"
       [ pkgs.curl pkgs.jq pkgs.gnutar pkgs.gzip pkgs.coreutils ] ''
         out=''${1:?usage: site-from-release OUT}
         builds=$(mktemp -d)
@@ -102,14 +102,14 @@ in {
         bash ${website}/assemble.sh "$builds" "$out"
       '' "Assemble the website from the latest release builds";
 
-    site-serve = app "indy500-site-serve" [ pkgs.python3 ] ''
+    site-serve = app "indy89-site-serve" [ pkgs.python3 ] ''
       dir=''${1:-${site}}
       port=''${INDY_SITE_PORT:-8765}
       echo "Serving $dir at http://127.0.0.1:$port/  (Ctrl-C to stop)"
       exec python3 -m http.server "$port" --bind 127.0.0.1 --directory "$dir"
     '' "Serve the website locally";
 
-    publish-build = app "indy500-publish-build"
+    publish-build = app "indy89-publish-build"
       [ pkgs.gh pkgs.curl pkgs.jq pkgs.gawk pkgs.coreutils ] ''
         exec bash ${website}/publish-build.sh "$@"
       '' "Replace one target's assets on a GitHub release (CI)";

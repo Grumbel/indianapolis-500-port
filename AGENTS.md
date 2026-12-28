@@ -1,4 +1,4 @@
-# Indianapolis 500 port
+# Indianapolis 500: Spec-89
 
 Goal: port the Amiga game to Linux, first by running the original code on
 emulated chips, later with native enhancements. Modelled on the F/A-18

@@ -4,14 +4,14 @@
 #
 # Serves the WebAssembly build and opens it in a browser.
 #
-# Env: PKG (the directory, default: the current one), INDY500_WASM_PORT
+# Env: PKG (the directory, default: the current one), INDY89_WASM_PORT
 #      (default 8766; 0 is not supported), BROWSER.
 set -euo pipefail
 
 case "${1:-}" in
   --help|-h)
     echo "Usage: serve.sh"
-    echo "Env: PKG, INDY500_WASM_PORT, BROWSER"
+    echo "Env: PKG, INDY89_WASM_PORT, BROWSER"
     exit 0
     ;;
   "") ;;
@@ -25,7 +25,7 @@ if [ -n "${PKG:-}" ]; then
   cd "$PKG"
 fi
 
-port="${INDY500_WASM_PORT:-8766}"
+port="${INDY89_WASM_PORT:-8766}"
 
 port_file=$(mktemp)
 server_pid=
@@ -48,7 +48,7 @@ socketserver.TCPServer.allow_reuse_address = True
 try:
     httpd = socketserver.TCPServer(("127.0.0.1", port), NoCacheHandler)
 except OSError as e:
-    sys.stderr.write("error: cannot bind 127.0.0.1:%s (%s); set INDY500_WASM_PORT to a free port\n" % (port, e))
+    sys.stderr.write("error: cannot bind 127.0.0.1:%s (%s); set INDY89_WASM_PORT to a free port\n" % (port, e))
     sys.exit(1)
 open(port_file, "w").write(str(httpd.server_address[1]))
 httpd.serve_forever()
@@ -64,9 +64,9 @@ if [ ! -s "$port_file" ]; then
   exit 1
 fi
 port=$(cat "$port_file")
-url="http://127.0.0.1:${port}/indy500.html?v=$(date +%s)"
+url="http://127.0.0.1:${port}/indy89.html?v=$(date +%s)"
 
-echo "Serving Indianapolis 500 at $url  (Ctrl-C to stop)"
+echo "Serving Indianapolis 500: Spec-89 at $url  (Ctrl-C to stop)"
 echo "  Saves for this browser stay with 127.0.0.1:${port}. The disk is chosen in the page."
 
 if [ -n "${BROWSER:-}" ]; then

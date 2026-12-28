@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Indianapolis 500: PortMaster launcher for the R36S / ArkOS (and alike).
+# Indianapolis 500: Spec-89, PortMaster launcher for the R36S / ArkOS.
 
 XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 if [ -d "/opt/system/Tools/PortMaster/" ]; then
@@ -18,7 +18,7 @@ source "$controlfolder/control.txt"
 [ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
 get_controls
 
-GAMEDIR="/$directory/ports/indy500"
+GAMEDIR="/$directory/ports/indy89"
 cd "$GAMEDIR" || exit 1
 > "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
 
@@ -42,8 +42,8 @@ export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}"
 
 # Select+Start quits. SDL3 is the one shipped in libs/ (ArkOS does not have it).
-$GPTOKEYB "indy500" &
-pm_platform_helper "$GAMEDIR/indy500"
+$GPTOKEYB "indy89" &
+pm_platform_helper "$GAMEDIR/indy89"
 export LD_LIBRARY_PATH="$GAMEDIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-./indy500 --fullscreen --msaa 4 --save-dir "$GAMEDIR/conf" "$disk"
+./indy89 --fullscreen --msaa 4 --save-dir "$GAMEDIR/conf" "$disk"
 pm_finish

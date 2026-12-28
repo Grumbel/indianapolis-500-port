@@ -44,8 +44,8 @@ assets() { gh api "repos/$repo/releases/tags/$tag" --jq '.assets[] | "\(.id) \(.
 # Read through EOF so gh can finish writing even after a match.
 asset_id() { assets | awk -v n="$1" '$2 == n && !found { print $1; found = 1 }'; }
 
-# The old metadata lists the previously published file. Older records
-# used a fixed name for the main download.
+# The old metadata lists the previously published file. Records from before
+# that, and from before the program was renamed, used these fixed names.
 legacy_file() {
   case $1 in
     win64) echo indy500-win64.zip ;;

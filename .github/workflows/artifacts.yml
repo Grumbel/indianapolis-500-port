@@ -67,7 +67,7 @@ jobs:
       - name: Upload ${{ matrix.target }}
         uses: actions/upload-artifact@v6
         with:
-          name: indy500-${{ matrix.target }}
+          name: indy89-${{ matrix.target }}
           path: dist/
           if-no-files-found: error
           retention-days: 14
