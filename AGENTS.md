@@ -30,6 +30,7 @@ Interceptor port, whose 68000 core and blitter logic are used here.
 - `src/gl/vr.*` – OpenXR session (`--vr`, docs/vr.md); `src/gl/view.hpp` has the
   geometry of the eyes. `vrshot` in a script tests it without a headset.
 - `docs/graphics.md` – the game's 3D graphics: formats, routines, addresses.
+- `docs/performance.md` – host time per frame on the R36S, and `--stats`.
 - `docs/simulation.md`, `docs/replay.md` – physics, other drivers, replay.
 - `docs/game.md` – what is known about the disk and the game code.
 
