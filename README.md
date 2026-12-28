@@ -106,6 +106,8 @@ angle, throttle and brake itself.
 | Back | Escape: the game's menu |
 | Start | the port's menu |
 
+The d-pad and the hat are a 4-way gate: a diagonal does nothing.
+
 A wheel is preferred when a wheel and a gamepad are both plugged in. "Joystick
 mapping" under Controls assigns a plain joystick: choose a row and move that
 control. The assignment is kept for that device. With no assignment, the first

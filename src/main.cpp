@@ -984,6 +984,9 @@ private:
   }
 
   void poll_events() {
+    // Ending capture latches the d-pad instead of treating a direction that
+    // is still held (the one just assigned) as a new press.
+    const bool was_capturing = capturing_;
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
       switch (e.type) {
@@ -1046,6 +1049,8 @@ private:
       }
     }
     if (capturing_) poll_capture();
+    if (capturing_) return;
+    if (was_capturing) latch_dpad();
     else if (pad_ || joy_) poll_pad();
   }
 
@@ -1101,6 +1106,7 @@ private:
     joy_guid_.clear();
     capturing_ = false;
     std::fill_n(hat_state_, 4, 0);
+    dpad_ = pad::four_way(script_dpad_);
     pedal_axis_[0] = pedal_axis_[1] = -1;
     m_.joystick(false, false, false, false, false);
     controls_.set(0, 0, 0);
@@ -1217,6 +1223,7 @@ private:
       own_pedals_ = pedal_axis_[0] >= 0 || pedal_axis_[1] >= 0;
     }
     ensure_pedals();
+    latch_dpad();
   }
 
   void device_event(const SDL_Event& e) {
@@ -1292,7 +1299,69 @@ private:
     return 0;
   }
 
+  static bool dpad_button(SDL_GamepadButton b) {
+    return b == SDL_GAMEPAD_BUTTON_DPAD_UP || b == SDL_GAMEPAD_BUTTON_DPAD_DOWN ||
+           b == SDL_GAMEPAD_BUTTON_DPAD_LEFT || b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
+  }
+
+  // The device is sampled in poll_pad. A script holds its own directions and
+  // combines them with the device before the gate.
+  pad::DPad dpad_state() const {
+    pad::DPad d = (pad_ || joy_) ? read_dpad() : pad::DPad{};
+    d.up |= script_dpad_.up;
+    d.down |= script_dpad_.down;
+    d.left |= script_dpad_.left;
+    d.right |= script_dpad_.right;
+    return d;
+  }
+
+  pad::DPad read_dpad() const {
+    return {
+        pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_UP) : joy_held(pad::BTN_DPAD_UP),
+        pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_DOWN) : joy_held(pad::BTN_DPAD_DOWN),
+        pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_LEFT) : joy_held(pad::BTN_DPAD_LEFT),
+        pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) : joy_held(pad::BTN_DPAD_RIGHT),
+    };
+  }
+
+  void latch_dpad() { dpad_ = pad::four_way(dpad_state()); }
+
+  void apply_dpad(pad::DPad raw) {
+    const pad::DPad next = pad::four_way(raw);
+    const pad::DPad was = dpad_;
+    dpad_ = next;
+    if (next.up && !was.up) press_dpad(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    if (next.down && !was.down) press_dpad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    if (next.left && !was.left) press_dpad(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+    if (next.right && !was.right) press_dpad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+  }
+
+  void press_dpad(SDL_GamepadButton b) {
+    if (menu_.open()) {
+      if (b == SDL_GAMEPAD_BUTTON_DPAD_UP) menu_.key(Menu::Key::Up);
+      else if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN) menu_.key(Menu::Key::Down);
+      else if (b == SDL_GAMEPAD_BUTTON_DPAD_LEFT) menu_.key(Menu::Key::Left);
+      else if (b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) menu_.key(Menu::Key::Right);
+      if (!menu_.open()) pad_wait_ = true;
+      return;
+    }
+    if (controls_.driving()) {
+      pad_adjust_at_ = SDL_GetTicks() + 400;
+      adjust(b);
+    }
+  }
+
+  void script_button(SDL_GamepadButton b, bool down) {
+    if (!dpad_button(b)) { pad_button(b, down); return; }
+    if (b == SDL_GAMEPAD_BUTTON_DPAD_UP) script_dpad_.up = down;
+    else if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN) script_dpad_.down = down;
+    else if (b == SDL_GAMEPAD_BUTTON_DPAD_LEFT) script_dpad_.left = down;
+    else script_dpad_.right = down;
+    apply_dpad(dpad_state());
+  }
+
   void pad_button(SDL_GamepadButton b, bool down) {
+    if (dpad_button(b)) return;  // poll_pad and script_button apply the 4-way gate
     if (b == SDL_GAMEPAD_BUTTON_START || b == SDL_GAMEPAD_BUTTON_GUIDE) {
       if (down) toggle_menu();
       return;
@@ -1307,10 +1376,6 @@ private:
     }
     if (menu_.open()) {
       if (!down) return;
-      if (b == SDL_GAMEPAD_BUTTON_DPAD_UP) menu_.key(Menu::Key::Up);
-      if (b == SDL_GAMEPAD_BUTTON_DPAD_DOWN) menu_.key(Menu::Key::Down);
-      if (b == SDL_GAMEPAD_BUTTON_DPAD_LEFT) menu_.key(Menu::Key::Left);
-      if (b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) menu_.key(Menu::Key::Right);
       if (b == SDL_GAMEPAD_BUTTON_SOUTH) menu_.key(Menu::Key::Select);
       if (b == SDL_GAMEPAD_BUTTON_EAST) menu_.key(Menu::Key::Back);
       if (!menu_.open()) pad_wait_ = true;
@@ -1370,6 +1435,7 @@ private:
     const bool linear = pad::linear_steering(pad::Response(settings_.steer_response), wheel_);
     controls_.set_linear(linear);
     controls_.hold(wheel_ && controls_.driving() && !menu_.open());
+    apply_dpad(dpad_state());
 
     const int x = pad_ ? SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFTX) : steer_axis_raw();
     const int y = stick_y();
@@ -1397,10 +1463,6 @@ private:
       if (fire || second) use_fire = use_second = false;
       else pad_wait_ = false;
     }
-    const bool up = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_UP) : joy_held(pad::BTN_DPAD_UP);
-    const bool down = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_DOWN) : joy_held(pad::BTN_DPAD_DOWN);
-    const bool left = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_LEFT) : joy_held(pad::BTN_DPAD_LEFT);
-    const bool right = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) : joy_held(pad::BTN_DPAD_RIGHT);
     if (controls_.driving()) {
       float throttle = 0, brake = 0;
       if (pad_) {
@@ -1420,15 +1482,16 @@ private:
       const float steer = wheel_ ? pad::wheel_axis(x, !linear) : pad::gamepad_stick(x, !linear);
       controls_.set(steer, use_fire ? 1 : throttle, use_second ? 1 : brake);
       m_.joystick(false, false, false, false, false);
-      if (const Uint64 now = SDL_GetTicks(); (left || right) && now >= pad_adjust_at_) {
-        adjust(left ? SDL_GAMEPAD_BUTTON_DPAD_LEFT : SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+      if (const Uint64 now = SDL_GetTicks(); (dpad_.left || dpad_.right) && now >= pad_adjust_at_) {
+        adjust(dpad_.left ? SDL_GAMEPAD_BUTTON_DPAD_LEFT : SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
         pad_adjust_at_ = now + 130;
       }
       return;
     }
     controls_.set(0, 0, 0);
     const int jx = wheel_ ? 0 : x, jy = wheel_ ? 0 : y;
-    m_.joystick(up || jy < -DEAD, down || jy > DEAD, left || jx < -DEAD, right || jx > DEAD, use_fire || use_second);
+    m_.joystick(dpad_.up || jy < -DEAD, dpad_.down || jy > DEAD, dpad_.left || jx < -DEAD, dpad_.right || jx > DEAD,
+                use_fire || use_second);
   }
 
   // Window pixels to lores mouse counts, keeping the fraction.
@@ -1502,8 +1565,8 @@ private:
       } else if (e.cmd == "button") {
         const SDL_GamepadButton b = SDL_GetGamepadButtonFromString(arg(0).c_str());
         if (b == SDL_GAMEPAD_BUTTON_INVALID) { bad_script(e); return; }
-        if (arg(1) != "up") pad_button(b, true);
-        if (arg(1) != "down") pad_button(b, false);
+        if (arg(1) != "up") script_button(b, true);
+        if (arg(1) != "down") script_button(b, false);
       } else if (e.cmd == "save" || e.cmd == "load") {
         const std::string error = e.cmd == "save" ? write_state(arg(0), m_, store_.checksum()) : load_state(arg(0));
         if (!error.empty()) { fprintf(stderr, "indy89: %s\n", error.c_str()); bad_script(e); return; }
@@ -1577,6 +1640,8 @@ private:
   int pedal_axis_[2] = {-1, -1};
   int pedal_rest_[2] = {};
   int hat_state_[4] = {};
+  pad::DPad dpad_{};         // after the 4-way gate: one direction, or none
+  pad::DPad script_dpad_{};  // directions held by a scripted button
   bool capturing_ = false, capture_armed_ = false, capture_escape_ = false;
   int capture_slot_ = 0;
   int capture_base_axis_[16] = {};

@@ -131,6 +131,15 @@ inline DPad hat(int value) {
   return {bool(value & 1), bool(value & 4), bool(value & 8), bool(value & 2)};
 }
 
+// A 4-way gate. One direction passes through. A diagonal, or two opposite
+// directions, is rejected.
+inline DPad four_way(DPad d) {
+  if ((d.up || d.down) && (d.left || d.right)) return {};
+  if (d.up && d.down) return {};
+  if (d.left && d.right) return {};
+  return d;
+}
+
 // Gamepad button numbers, matching SDL_GamepadButton. A saved joystick map
 // overrides automatic detection one control at a time. A slot left at None
 // keeps the automatic control: axis 0 steers, pedals come from their rest

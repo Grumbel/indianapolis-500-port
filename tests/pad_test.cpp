@@ -82,6 +82,15 @@ int main() {
   const pad::DPad both = pad::hat(1 | 2);
   check(both.up && both.right && !both.down, "hat diagonal");
 
+  auto clear = [](pad::DPad d) { return !d.up && !d.down && !d.left && !d.right; };
+  const pad::DPad gated_up = pad::four_way(up), gated_right = pad::four_way(right);
+  check(gated_up.up && !gated_up.down && !gated_up.left && !gated_up.right, "4-way keeps up");
+  check(gated_right.right && !gated_right.up && pad::four_way(down).down && pad::four_way(left).left, "4-way keeps the other directions");
+  check(clear(pad::four_way(pad::hat(1 | 2))) && clear(pad::four_way(pad::hat(1 | 8))), "4-way rejects a diagonal");
+  check(clear(pad::four_way(pad::hat(4 | 2))) && clear(pad::four_way(pad::hat(4 | 8))), "4-way rejects the other diagonals");
+  check(clear(pad::four_way(pad::hat(1 | 4))) && clear(pad::four_way(pad::hat(2 | 8))), "4-way rejects opposite directions");
+  check(clear(pad::four_way(pad::hat(0))) && clear(pad::four_way(pad::hat(15))), "4-way center and every direction");
+
   check(pad::linear_steering(pad::Response::Device, true) && !pad::linear_steering(pad::Response::Device, false), "by the device");
   check(pad::linear_steering(pad::Response::Linear, false) && !pad::linear_steering(pad::Response::Curved, true), "forced response");
 
