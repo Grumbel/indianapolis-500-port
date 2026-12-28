@@ -63,8 +63,10 @@ having the focus, the keyboard does not. The controllers of the headset are not 
   with the cars and camera interpolated for its moment. A slow headset or computer costs
   pictures, not the game's speed.
 - If the headset goes to sleep, the game goes on in the window. On SteamVR,
-  auto follows the proximity sensor. A headset without one follows standby,
-  the runtime's own idle timeout. Other runtimes use the presence extension
+  auto follows the proximity sensor, read by a side process so the OpenXR
+  session stays the only client in the game. The sensor is trusted after it
+  has once read as covered. A headset without one follows standby, the
+  runtime's own idle timeout. Other runtimes use the presence extension
   (`XR_EXT_user_presence`) when they have it, and otherwise whether the
   session is still showing the picture.
 - SteamVR loads libuuid, libGL, libEGL and libvulkan by name and does not know

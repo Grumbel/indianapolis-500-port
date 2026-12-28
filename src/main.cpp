@@ -3216,6 +3216,9 @@ bool parse_args(int argc, char** argv, Options& opt) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  // A side process. It must not open the game: OpenVR in this process is
+  // the headset session, and a second init makes SteamVR drop the headset.
+  if (argc > 1 && std::strcmp(argv[1], "--openvr-wear") == 0) return gl::openvr_wear_report();
   Options opt;
   if (!parse_args(argc, argv, opt)) {
     usage(stderr);

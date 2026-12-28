@@ -24,6 +24,12 @@ typedef unsigned int EGLenum;
 
 #if defined(INDY89_OPENVR)
 #include <openvr/openvr.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char** environ;
 #endif
 
 #include <SDL3/SDL.h>
@@ -32,6 +38,7 @@ typedef unsigned int EGLenum;
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -134,70 +141,115 @@ game::Vec3 rotate(const XrQuaternionf& q, game::Vec3 v) {
   return v + t * q.w + game::cross(u, t);
 }
 
-// SteamVR's proximity button, read through a background OpenVR client. The
-// OpenXR session stays the one that draws. A headset without that sensor
-// falls back to the runtime's standby state.
+// SteamVR's proximity button, from a side process. A second VR_Init in this
+// process is the OpenXR session's own client: SteamVR rejects it and the
+// headset stops being the scene. A headset without that sensor falls back
+// to standby. The button counts only after it has once read as covered, so
+// a stuck clear reading cannot hide the headset.
 struct Wear {
-#if defined(INDY89_OPENVR)
-  vr::IVRSystem* system = nullptr;
-#endif
   bool listening = false;
-  bool proximity = false;     // the button is being read
-  bool near = false;          // the sensor is covered
+  bool has_sensor = false;
+  bool seen_covered = false;
+  bool near = false;
   bool standby_known = false;
   bool in_standby = false;
   bool announced = false;
+#if defined(INDY89_OPENVR)
+  int fd = -1;
+  pid_t pid = 0;
+#endif
 
   void start(const char* runtime) {
 #if defined(INDY89_OPENVR)
     if (!runtime || !std::strstr(runtime, "SteamVR")) return;
-    vr::EVRInitError err = vr::VRInitError_None;
-    system = vr::VR_Init(&err, vr::VRApplication_Background);
-    if (err != vr::VRInitError_None || !system) {
-      system = nullptr;
-      std::fprintf(stderr, "indy89: the proximity sensor is not readable (%s)\n", vr::VR_GetVRInitErrorAsSymbol(err));
+    int sp[2] = {-1, -1};
+    if (pipe(sp) != 0) return;
+    char exe[4096];
+    const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n < 0) {
+      close(sp[0]);
+      close(sp[1]);
       return;
     }
+    exe[n] = 0;
+    char flag[] = "--openvr-wear";
+    char* args[] = {exe, flag, nullptr};
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, sp[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addclose(&actions, sp[0]);
+    posix_spawn_file_actions_addclose(&actions, sp[1]);
+    const int rc = posix_spawn(&pid, exe, &actions, nullptr, args, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(sp[1]);
+    if (rc != 0) {
+      close(sp[0]);
+      pid = 0;
+      std::fprintf(stderr, "indy89: the proximity sensor is not readable\n");
+      return;
+    }
+    fd = sp[0];
+    fcntl(fd, F_SETFL, O_NONBLOCK);
     listening = true;
-    poll();
 #else
     (void)runtime;
 #endif
   }
   void stop() {
 #if defined(INDY89_OPENVR)
-    if (!system) return;
-    system = nullptr;
+    if (pid > 0) {
+      kill(pid, SIGTERM);
+      waitpid(pid, nullptr, 0);
+      pid = 0;
+    }
+    if (fd >= 0) close(fd);
+    fd = -1;
     listening = false;
-    vr::VR_Shutdown();
 #endif
   }
   void poll() {
 #if defined(INDY89_OPENVR)
-    if (!system) return;
-    vr::VREvent_t event;
-    while (system->PollNextEvent(&event, sizeof event)) (void)event;
-    vr::ETrackedPropertyError error = vr::TrackedProp_Success;
-    const bool has = system->GetBoolTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
-                                                           vr::Prop_ContainsProximitySensor_Bool, &error);
-    if (error == vr::TrackedProp_Success && has) {
-      vr::VRControllerState_t state{};
-      if (system->GetControllerState(vr::k_unTrackedDeviceIndex_Hmd, &state, sizeof state)) {
-        proximity = true;
-        near = (state.ulButtonPressed & vr::ButtonMaskFromId(vr::k_EButton_ProximitySensor)) != 0;
+    if (fd < 0) return;
+    unsigned char byte = 0;
+    bool got = false;
+    while (true) {
+      const ssize_t n = read(fd, &byte, 1);
+      if (n == 1) {
+        got = true;
+        continue;
       }
-    } else if (error == vr::TrackedProp_Success) {
-      const auto level = system->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd);
-      if (level != vr::k_EDeviceActivityLevel_Unknown) {
-        standby_known = true;
-        in_standby = level == vr::k_EDeviceActivityLevel_Standby;
+      if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+        close(fd);
+        fd = -1;
+        if (pid > 0) {
+          waitpid(pid, nullptr, 0);
+          pid = 0;
+        }
+        listening = false;
+        has_sensor = false;
+        standby_known = false;
+        return;
       }
+      break;
+    }
+    if (!got) return;
+    // bit 0 sample, bit 1 sensor, bit 2 covered, bit 3 standby known, bit 4 in standby
+    if ((byte & 0x01) == 0) return;
+    if (byte & 0x02) {
+      has_sensor = true;
+      near = (byte & 0x04) != 0;
+      if (near) seen_covered = true;
+      standby_known = false;
+    } else {
+      has_sensor = false;
+      standby_known = (byte & 0x08) != 0;
+      in_standby = (byte & 0x10) != 0;
     }
     if (announced) return;
-    if (proximity) {
+    if (has_sensor && seen_covered) {
       std::fprintf(stderr, "indy89: auto follows the proximity sensor\n");
       announced = true;
-    } else if (standby_known) {
+    } else if (!has_sensor && standby_known) {
       std::fprintf(stderr, "indy89: no proximity sensor; auto follows standby\n");
       announced = true;
     }
@@ -241,8 +293,9 @@ struct Vr::Impl {
   void end(bool show);
   void locate(Eye eyes[2], bool tracked);
   bool worn() const {
-    if (wear.proximity) return wear.near;
-    if (wear.standby_known) return !wear.in_standby;
+    // A clear button is "off" only after the sensor has been covered once.
+    if (wear.has_sensor && wear.seen_covered) return wear.near;
+    if (!wear.has_sensor && wear.standby_known) return !wear.in_standby;
     if (presence_ext) return user_present;
     return session_state == XR_SESSION_STATE_VISIBLE || session_state == XR_SESSION_STATE_FOCUSED;
   }
@@ -510,6 +563,49 @@ void Vr::submit(int eye, unsigned framebuffer) {
 
 void Vr::end_frame() { p_->end(true); }
 bool Vr::worn() const { return p_->worn(); }
+
+int openvr_wear_report() {
+#if defined(INDY89_OPENVR)
+  for (const char* library : {"libuuid.so.1", "libGL.so.1", "libEGL.so.1", "libvulkan.so.1"})
+    dlopen(library, RTLD_NOW | RTLD_GLOBAL);
+  vr::EVRInitError err = vr::VRInitError_None;
+  vr::IVRSystem* system = vr::VR_Init(&err, vr::VRApplication_Background);
+  if (err != vr::VRInitError_None || !system) return 1;
+  unsigned char last = 0xff;
+  while (getppid() != 1) {
+    vr::VREvent_t event;
+    while (system->PollNextEvent(&event, sizeof event)) (void)event;
+    vr::ETrackedPropertyError error = vr::TrackedProp_Success;
+    const bool has = system->GetBoolTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
+                                                           vr::Prop_ContainsProximitySensor_Bool, &error);
+    unsigned char byte = 0x01;
+    if (error == vr::TrackedProp_Success && has) {
+      vr::VRControllerState_t state{};
+      byte |= 0x02;
+      if (system->GetControllerState(vr::k_unTrackedDeviceIndex_Hmd, &state, sizeof state) &&
+          (state.ulButtonPressed & vr::ButtonMaskFromId(vr::k_EButton_ProximitySensor)) != 0)
+        byte |= 0x04;
+    } else if (error == vr::TrackedProp_Success) {
+      const auto level = system->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd);
+      if (level != vr::k_EDeviceActivityLevel_Unknown) {
+        byte |= 0x08;
+        if (level == vr::k_EDeviceActivityLevel_Standby) byte |= 0x10;
+      }
+    } else {
+      byte = 0;
+    }
+    if (byte != 0 && byte != last) {
+      if (write(STDOUT_FILENO, &byte, 1) != 1) break;
+      last = byte;
+    }
+    usleep(20000);
+  }
+  vr::VR_Shutdown();
+  return 0;
+#else
+  return 1;
+#endif
+}
 int Vr::width() const { return p_->w; }
 int Vr::height() const { return p_->h; }
 void Vr::recenter() { p_->recenter = true; }
@@ -530,6 +626,7 @@ Vr::Step Vr::begin_frame(Eye*, bool) { return Step::Idle; }
 void Vr::submit(int, unsigned) {}
 void Vr::end_frame() {}
 bool Vr::worn() const { return false; }
+int openvr_wear_report() { return 1; }
 int Vr::width() const { return 0; }
 int Vr::height() const { return 0; }
 void Vr::recenter() {}
