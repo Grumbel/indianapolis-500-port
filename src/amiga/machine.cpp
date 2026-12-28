@@ -180,8 +180,42 @@ void Machine::run_line() {
         if (who & (1 << i)) observers_[i]->execute(*this, cpu.pc);
       zone_end();
     }
-    if (profile) [[unlikely]] step_profiled();
-    else cpu.step();
+    if (profile) [[unlikely]] {
+      step_profiled();
+      continue;
+    }
+    const uint32_t loop_pc = cpu.pc;
+    if (!(cpu.sr() & 0x8000) && !(loop_pc & 1) && loop_pc + 10 <= ram_size) {
+      const uint16_t op = uint16_t(ram[loop_pc] << 8 | ram[loop_pc + 1]);
+      if ((op & 0xF1FF) == 0x3039 || op == 0x0839) [[unlikely]] {
+        const bool is_move = (op & 0xF1FF) == 0x3039;
+        const uint32_t br_off = is_move ? 6u : 8u;
+        const uint16_t br = uint16_t(ram[loop_pc + br_off] << 8 | ram[loop_pc + br_off + 1]);
+        const bool valid_br = is_move ? (br == 0x67F8 || br == 0x66F8) : (br == 0x66F6 || br == 0x67F6);
+        const uint32_t addr_off = is_move ? 2u : 4u;
+        const uint32_t addr = (uint32_t(ram[loop_pc + addr_off]) << 24 | uint32_t(ram[loop_pc + addr_off + 1]) << 16 |
+                               uint32_t(ram[loop_pc + addr_off + 2]) << 8 | uint32_t(ram[loop_pc + addr_off + 3])) & 0xFFFFFFu;
+        const bool is_ram = addr + (is_move ? 1u : 0u) < ram_size && (!is_move || !(addr & 1));
+        const bool is_blit_wait = !is_move && addr == 0xDFF002u && br == 0x66F6 &&
+                                  (ram[loop_pc + 3] & 7) == 6 && blit_busy_;
+        const size_t br_idx = (loop_pc + br_off) / 2;
+        if (valid_br && (is_ram || is_blit_wait) && (br_idx >= hooks_.size() || !hooks_[br_idx])) {
+          const int64_t t0 = cpu.cycles;
+          const int64_t stop = blit_busy_ ? std::min(end, blit_done_) : end;
+          cpu.step();
+          if (cpu.pc == loop_pc + br_off && cpu.cycles < stop && !halted_ && !cpu.stopped && irq_level_ <= cpu.imask) {
+            cpu.step();
+            const int64_t iter = cpu.cycles - t0;
+            if (cpu.pc == loop_pc && iter > 0 && cpu.cycles + iter < stop && !halted_ && !cpu.stopped && irq_level_ <= cpu.imask) {
+              const int64_t skips = (stop - 1 - cpu.cycles) / iter;
+              cpu.cycles += skips * iter;
+            }
+          }
+          continue;
+        }
+      }
+    }
+    cpu.step();
   }
   zone_end();
   zone_begin(host_time_.display);
