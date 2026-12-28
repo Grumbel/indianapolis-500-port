@@ -78,6 +78,7 @@
         inherit packages;
         apps = site.apps // {
           indy89-wasm = wasm.serveApp;
+          indy89-win64 = win.win64App;
         };
         # `nix flake check` builds every package named indy89*. A new one
         # is included without a hand-written list.

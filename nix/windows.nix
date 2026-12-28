@@ -7,6 +7,7 @@
 #
 #   nix build .#indy89-win64       the folder
 #   nix build .#indy89-win64-zip   indy89-<version>-win64.zip
+#   nix run .#indy89-win64         that folder under Wine, in a temporary prefix
 
 { pkgs
 , version
@@ -103,6 +104,47 @@ let
     zip -r -9 $out/indy89-${version}-win64.zip indy89-${version}-win64
   '';
 
+  # Run the folder under Wine without touching ~/.wine. The caller's
+  # directory stays current, so a disk left there is found. A path that
+  # exists is turned into a Windows path; Wine does not do that itself.
+  win64App = {
+    type = "app";
+    program = lib.getExe (pkgs.writeShellApplication {
+      name = "indy89-win64";
+      runtimeInputs = [ pkgs.wineWow64Packages.stable pkgs.coreutils ];
+      text = ''
+        saved_debug="''${WINEDEBUG-}"
+        unset WINEPREFIX WINEARCH WINEDLLOVERRIDES WINEDEBUG WINELOADER WINESERVER WINEDLLPATH
+        WINEPREFIX="$(mktemp -d)"
+        export WINEPREFIX
+        export WINEARCH=win64
+        export WINEDLLOVERRIDES="mscoree,mshtml="
+        # Device setup prints a screen of fixme lines. Keep the caller's
+        # WINEDEBUG when they set one.
+        if [ -n "$saved_debug" ]; then export WINEDEBUG="$saved_debug"; else export WINEDEBUG=-all; fi
+        cleanup() {
+          wineserver -k >/dev/null 2>&1 || true
+          wineserver -w >/dev/null 2>&1 || true
+          rm -rf "$WINEPREFIX"
+        }
+        trap cleanup EXIT
+        wineboot --init >/dev/null 2>&1 || true
+        wineserver -w >/dev/null 2>&1 || true
+        args=()
+        for a in "$@"; do
+          if [ -e "$a" ]; then
+            winpath="$(winepath -w "$a")"
+            args+=("$winpath")
+          else
+            args+=("$a")
+          fi
+        done
+        wine ${win64}/indy89.exe "''${args[@]}"
+      '';
+    });
+    meta.description = "Run the Windows build of Indianapolis 500: Spec-89 under Wine";
+  };
+
 in {
-  inherit win64 win64Zip;
+  inherit win64 win64Zip win64App;
 }
