@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A headset through OpenXR (--vr, docs/vr.md). It belongs to the window's
-// OpenGL context, which must be current for all calls.
+// A headset through OpenXR (docs/vr.md). It belongs to the window's
+// OpenGL context, which must be current for all calls. `--vr` starts it
+// with the program; the Graphics menu can start and stop it later.
 //
 // Per picture: begin_frame() waits for the headset and says where the eyes
 // are, submit() copies a finished picture for each, end_frame() shows them.

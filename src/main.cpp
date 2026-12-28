@@ -214,7 +214,7 @@ void usage(FILE* out) {
           "  --fullscreen       start in full screen (toggle: F11 or Alt+Return)\n"
           "  --no-opengl        show only the original's picture\n"
           "  --opengl           use OpenGL also without a window\n"
-          "  --vr               play in a headset (OpenXR, see docs/vr.md)\n"
+          "  --vr               start in a headset (OpenXR, see docs/vr.md); the menu can also turn it on\n"
           "  --msaa N           antialiasing samples (1-16, default 8)\n"
           "  --save-dir DIR     where changes to the disk and savestates are kept\n"
           "                     (default: $XDG_DATA_HOME/indy89)\n"
@@ -418,8 +418,7 @@ public:
     }
     if (!use_gl_ && !open_window(flags)) return false;
     if (opt_.vr) {
-      vr_ = std::make_unique<gl::Vr>();
-      if (const std::string error = vr_->init(); !error.empty()) {
+      if (const std::string error = start_headset(); !error.empty()) {
         fprintf(stderr, "indy89: --vr: %s\n", error.c_str());
         return false;
       }
@@ -1391,6 +1390,62 @@ private:
     menu_.push(std::move(page));
   }
 
+  // The first clause, short enough for the menu's footer. The full text goes to stderr.
+  static std::string headset_note(std::string error) {
+    if (error.size() > 60) {
+      const size_t cut = error.find_first_of(";(");
+      if (cut != std::string::npos && cut > 0)
+        error.resize(error[cut] == '(' && error[cut - 1] == ' ' ? cut - 1 : cut);
+    }
+    if (!error.empty() && error[0] >= 'a' && error[0] <= 'z') error[0] = char(error[0] - 32);
+    return error;
+  }
+
+  // Creates the session on the window's OpenGL context. Empty on success.
+  // The caller's context may not be current (a menu action, a later start).
+  std::string start_headset() {
+    if (context_) SDL_GL_MakeCurrent(win_, context_);
+    // Read on each joystick event, so this still applies to devices opened at startup.
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    auto vr = std::make_unique<gl::Vr>();
+    const std::string error = vr->init();
+    if (!error.empty()) return error;
+    vr_ = std::move(vr);
+    return {};
+  }
+
+  // Graphics is already the open page. Rebuild it so the headset rows match
+  // the session, and leave the footer message alone.
+  void reopen_graphics() {
+    if (!menu_.page() || menu_.page()->title != "GRAPHICS") return;
+    const std::string keep = menu_.message;
+    menu_.pop();
+    open_graphics();
+    menu_.focus("Headset");
+    menu_.message = keep;
+  }
+
+  void set_headset(bool on) {
+    if (bool(vr_) == on) return;
+    std::string message;
+    if (!on) {
+      if (context_) SDL_GL_MakeCurrent(win_, context_);
+      vr_.reset();
+      message = "Headset off";
+    } else {
+      const std::string error = start_headset();
+      if (!error.empty()) {
+        fprintf(stderr, "indy89: headset: %s\n", error.c_str());
+        menu_.message = headset_note(error);
+        return;
+      }
+      fprintf(stderr, "indy89: headset: %s\n", vr_->description().c_str());
+      message = vr_->description();
+    }
+    menu_.message = std::move(message);
+    reopen_graphics();
+  }
+
   void open_graphics() {
     MenuPage page{"GRAPHICS", {}};
     if (gl_) {
@@ -1405,6 +1460,15 @@ private:
       page.items.push_back(choice("Cockpit", settings_.cockpit, {{0, "original"}, {1, "3D"}}));
       page.items.push_back(choice("3D cockpit: mirrors", settings_.vr_mirrors, {{0, "wide picture"}, {1, "real reflection"}}));
       page.items.push_back(choice("Own car in reflections", settings_.mirror_car, {{0, "hidden"}, {1, "visible"}}));
+#ifdef INDY89_OPENXR
+      {
+        MenuItem item;
+        item.text = "Headset";
+        item.value = [this] { return std::string(vr_ ? "on" : "off"); };
+        item.change = [this](int) { set_headset(!vr_); };
+        page.items.push_back(std::move(item));
+      }
+#endif
       if (vr_) {
         page.items.push_back(choice("Headset: cockpit", settings_.vr_car, {{0, "original, flat"}, {1, "3D"}}));
         page.items.push_back(choice("Headset: screen distance", settings_.vr_distance,

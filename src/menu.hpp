@@ -64,6 +64,16 @@ public:
   void push(MenuPage page) { stack_.push_back(std::move(page)); message.clear(); }
   void pop() { if (open()) stack_.pop_back(); }
   void close() { stack_.clear(); }
+  // Selects the item with this text on the open page.
+  void focus(const std::string& text) {
+    if (!open()) return;
+    MenuPage& p = stack_.back();
+    for (int i = 0; i < int(p.items.size()); ++i)
+      if (p.items[size_t(i)].text == text) {
+        p.at = i;
+        return;
+      }
+  }
   const MenuPage* page() const { return open() ? &stack_.back() : nullptr; }
   const MenuItem* current() const {
     if (!open() || stack_.back().items.empty()) return nullptr;
