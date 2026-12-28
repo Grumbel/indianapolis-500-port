@@ -31,17 +31,41 @@ let
     ) old.cmakeFlags;
   });
 
+  # nixpkgs' openxr-loader marks itself Linux/Darwin only, so build the same
+  # source for MinGW directly.
+  openxrLoader = crossPkgs.stdenv.mkDerivation {
+    pname = "openxr-loader-win64";
+    inherit (pkgs.openxr-loader) version src;
+    nativeBuildInputs = [ pkgs.cmake pkgs.python3 ];
+    # MinGW's winapifamily.h omits WINAPI_PARTITION_SYSTEM, which trips
+    # OpenXR's -Werror=undef in src/common/xr_dependencies.h.
+    env.NIX_CFLAGS_COMPILE = "-DWINAPI_PARTITION_SYSTEM=0";
+    env.LDFLAGS = "-static-libgcc -static-libstdc++";
+    postPatch = ''
+      substituteInPlace src/loader/openxr.pc.in \
+        --replace-fail '$'{exec_prefix}/@CMAKE_INSTALL_LIBDIR@ @CMAKE_INSTALL_FULL_LIBDIR@
+    '';
+    cmakeFlags = [
+      "-DCMAKE_BUILD_TYPE=Release"
+      "-DBUILD_TESTS=OFF"
+      "-DBUILD_CONFORMANCE_TESTS=OFF"
+      "-DBUILD_API_LAYERS=OFF"
+      "-DDYNAMIC_LOADER=ON"
+    ];
+  };
+
   game = crossPkgs.stdenv.mkDerivation {
     pname = "indy89-win64-build";
     inherit version;
     src = source;
     nativeBuildInputs = [ pkgs.cmake ];
-    buildInputs = [ sdl3 crossPkgs.zlib crossPkgs.windows.mcfgthreads ];
+    buildInputs = [ sdl3 crossPkgs.zlib crossPkgs.windows.mcfgthreads openxrLoader ];
     cmakeFlags = [
       "-DCMAKE_BUILD_TYPE=Release"
       "-DPROJECT_VERSION_FULL=${version}"
       "-DBUILD_TESTING=OFF"
-      "-DINDY89_OPENXR=OFF"
+      "-DINDY89_OPENXR=ON"
+      "-DOpenXR_DIR=${openxrLoader}/cmake"
       "-DSDL3_DIR=${sdl3.dev}/lib/cmake/SDL3"
     ];
   };
@@ -52,7 +76,7 @@ let
     cp ${game}/bin/indy89.exe $out/
     objdump=${cc}/bin/${cc.targetPrefix}objdump
     # SDL3.dll is in sdl3's "out" output; the default output is "lib".
-    roots="${sdl3.out} ${sdl3.dev} ${crossPkgs.zlib} ${crossPkgs.windows.mcfgthreads} ${cc.cc}"
+    roots="${sdl3.out} ${sdl3.dev} ${crossPkgs.zlib} ${crossPkgs.windows.mcfgthreads} ${openxrLoader} ${cc.cc}"
     system_dll() {
       local n
       n=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')

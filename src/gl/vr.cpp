@@ -5,8 +5,19 @@
 
 #if defined(INDY89_OPENXR)
 
-// The platform types of the graphics bindings, without the platforms' headers:
-// the handles come from the current context.
+// The platform types of the graphics bindings. On Linux the headers are
+// omitted and the handles come from the current context.
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX 1
+#endif
+#include <windows.h>
+#include <unknwn.h>
+#undef near
+#define XR_USE_PLATFORM_WIN32
+#define XR_USE_GRAPHICS_API_OPENGL
+#else
 struct _XDisplay;
 typedef struct _XDisplay Display;
 typedef struct __GLXFBConfigRec* GLXFBConfig;
@@ -19,10 +30,11 @@ typedef unsigned int EGLenum;
 #define XR_USE_PLATFORM_XLIB
 #define XR_USE_PLATFORM_EGL
 #define XR_USE_GRAPHICS_API_OPENGL
+#endif
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
-#if defined(INDY89_OPENVR)
+#if defined(INDY89_OPENVR) && !defined(_WIN32)
 #include <openvr/openvr.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -35,7 +47,9 @@ extern char** environ;
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
 #include <SDL3/SDL_opengl_glext.h>
+#if !defined(_WIN32)
 #include <dlfcn.h>
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -74,6 +88,28 @@ struct Functions {
   }
 } f;
 
+#if defined(_WIN32)
+// SDL loads opengl32.dll dynamically; read the current WGL context from it.
+template <class F> F wgl_function(const char* name) {
+  if (HMODULE mod = GetModuleHandleA("opengl32.dll"))
+    return reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(mod, name)));
+  return nullptr;
+}
+
+bool current_wgl(XrGraphicsBindingOpenGLWin32KHR& b) {
+  auto get_context = wgl_function<HGLRC (WINAPI*)()>("wglGetCurrentContext");
+  auto get_dc = wgl_function<HDC (WINAPI*)()>("wglGetCurrentDC");
+  if (!get_context || !get_dc) return false;
+  HGLRC ctx = get_context();
+  HDC dc = get_dc();
+  if (!ctx || !dc) return false;
+  b = {};
+  b.type = XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR;
+  b.hDC = dc;
+  b.hGLRC = ctx;
+  return true;
+}
+#else
 // A function of the library that made the current context. SDL loads it
 // privately, so it is not among the program's own symbols.
 template <class F> F library_function(const char* name) {
@@ -133,6 +169,7 @@ bool current_egl(XrGraphicsBindingEGLMNDX& b) {
   }
   return true;
 }
+#endif
 
 // OpenXR has x to the right, y up and z backward.
 game::Vec3 rotate(const XrQuaternionf& q, game::Vec3 v) {
@@ -154,13 +191,13 @@ struct Wear {
   bool standby_known = false;
   bool in_standby = false;
   bool announced = false;
-#if defined(INDY89_OPENVR)
+#if defined(INDY89_OPENVR) && !defined(_WIN32)
   int fd = -1;
   pid_t pid = 0;
 #endif
 
   void start(const char* runtime) {
-#if defined(INDY89_OPENVR)
+#if defined(INDY89_OPENVR) && !defined(_WIN32)
     if (!runtime || !std::strstr(runtime, "SteamVR")) return;
     int sp[2] = {-1, -1};
     if (pipe(sp) != 0) return;
@@ -196,7 +233,7 @@ struct Wear {
 #endif
   }
   void stop() {
-#if defined(INDY89_OPENVR)
+#if defined(INDY89_OPENVR) && !defined(_WIN32)
     if (pid > 0) {
       kill(pid, SIGTERM);
       waitpid(pid, nullptr, 0);
@@ -208,7 +245,7 @@ struct Wear {
 #endif
   }
   void poll() {
-#if defined(INDY89_OPENVR)
+#if defined(INDY89_OPENVR) && !defined(_WIN32)
     if (fd < 0) return;
     unsigned char byte = 0;
     bool got = false;
@@ -303,6 +340,10 @@ struct Vr::Impl {
 
 std::string Vr::Impl::init() {
   if (!f.load()) return "no framebuffer objects";
+#if defined(_WIN32)
+  XrGraphicsBindingOpenGLWin32KHR wgl;
+  if (!current_wgl(wgl)) return "the window has no current OpenGL/WGL context";
+#else
   XrGraphicsBindingOpenGLXlibKHR glx;
   XrGraphicsBindingEGLMNDX egl;
   const bool use_glx = current_glx(glx);
@@ -311,6 +352,7 @@ std::string Vr::Impl::init() {
   // SteamVR's runtime needs these and looks for them by name, but knows only
   // the usual paths. What is loaded already is found.
   for (const char* library : {"libuuid.so.1", "libGL.so.1", "libEGL.so.1", "libvulkan.so.1"}) dlopen(library, RTLD_NOW | RTLD_GLOBAL);
+#endif
 
   uint32_t n = 0;
   if (XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &n, nullptr)))
@@ -318,10 +360,16 @@ std::string Vr::Impl::init() {
   std::vector<XrExtensionProperties> extensions(n, {XR_TYPE_EXTENSION_PROPERTIES});
   xrEnumerateInstanceExtensionProperties(nullptr, n, &n, extensions.data());
   std::vector<const char*> enable{XR_KHR_OPENGL_ENABLE_EXTENSION_NAME};
+#if !defined(_WIN32)
   if (!use_glx) enable.push_back(XR_MNDX_EGL_ENABLE_EXTENSION_NAME);
+#endif
   for (const char* name : enable)
     if (std::none_of(extensions.begin(), extensions.end(), [name](const auto& e) { return !strcmp(e.extensionName, name); }))
+#if defined(_WIN32)
+      return std::string("the OpenXR runtime does not support ") + name;
+#else
       return std::string("the OpenXR runtime does not support ") + name + (use_glx ? "" : "; try SDL_VIDEODRIVER=x11");
+#endif
   const bool presence_available = std::any_of(extensions.begin(), extensions.end(), [](const auto& e) {
     return !strcmp(e.extensionName, XR_EXT_USER_PRESENCE_EXTENSION_NAME);
   });
@@ -369,7 +417,11 @@ std::string Vr::Impl::init() {
   if (XR_SUCCEEDED(xrEnumerateEnvironmentBlendModes(instance, system, STEREO, 8, &n, modes)) && n > 0) blend = modes[0];
 
   XrSessionCreateInfo session_info{XR_TYPE_SESSION_CREATE_INFO};
+#if defined(_WIN32)
+  session_info.next = static_cast<const void*>(&wgl);
+#else
   session_info.next = use_glx ? static_cast<const void*>(&glx) : static_cast<const void*>(&egl);
+#endif
   session_info.systemId = system;
   r = xrCreateSession(instance, &session_info, &session);
   if (XR_FAILED(r)) { session = XR_NULL_HANDLE; return error("xrCreateSession", r); }
@@ -565,7 +617,7 @@ void Vr::end_frame() { p_->end(true); }
 bool Vr::worn() const { return p_->worn(); }
 
 int openvr_wear_report() {
-#if defined(INDY89_OPENVR)
+#if defined(INDY89_OPENVR) && !defined(_WIN32)
   for (const char* library : {"libuuid.so.1", "libGL.so.1", "libEGL.so.1", "libvulkan.so.1"})
     dlopen(library, RTLD_NOW | RTLD_GLOBAL);
   vr::EVRInitError err = vr::VRInitError_None;

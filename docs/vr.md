@@ -10,8 +10,9 @@ The game continues in the window either way. The choice is for this run and
 is not kept.
 
 Needs a program built with the OpenXR loader (CMake says `OpenXR (--vr): ON`; the Nix
-package has it) and a running OpenXR runtime with OpenGL: SteamVR, Monado,
-WiVRn. The window has to use X11 (GLX), or EGL with Monado and WiVRn. Linux only.
+packages have it) and a running OpenXR runtime with OpenGL: SteamVR, Monado,
+WiVRn. On Linux the window has to use X11 (GLX), or EGL with Monado and WiVRn;
+on Windows it uses WGL.
 
 Controls are the same as without a headset; a gamepad works without the window
 having the focus, the keyboard does not. The controllers of the headset are not used.
