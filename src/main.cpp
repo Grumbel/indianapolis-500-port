@@ -1419,7 +1419,7 @@ private:
   }
 
   pad::Layout current_layout() const {
-    return pad::layout_for(settings_.pad_layout, settings_.swap_triggers != 0, settings_.pad_binds);
+    return pad::layout_for(settings_.pad_layout, settings_.pad_binds);
   }
 
   void open_controls() {
@@ -1434,13 +1434,11 @@ private:
           pad::layout_blank(settings_.pad_binds)) {
         settings_.pad_binds = previous == int(pad::LayoutKind::StickPedals)
                                   ? pad::stick_pedal_layout()
-                                  : pad::default_layout(settings_.swap_triggers != 0);
+                                  : pad::default_layout();
         save_settings();
       }
     };
     page.items.push_back(std::move(layout));
-    page.items.push_back(choice("Gamepad triggers", settings_.swap_triggers,
-                                {{1, "RT throttle, LT brake"}, {0, "LT throttle, RT brake"}}));
     page.items.push_back(choice("Steering response", settings_.steer_response,
                                 {{0, "wheel linear, stick curved"}, {1, "linear"}, {2, "finer at center"}}));
     page.items.push_back(choice("Steering amount", settings_.steering,
@@ -1674,7 +1672,7 @@ private:
       if (pad::layout_blank(settings_.pad_binds))
         settings_.pad_binds = previous == int(pad::LayoutKind::StickPedals)
                                   ? pad::stick_pedal_layout()
-                                  : pad::default_layout(settings_.swap_triggers != 0);
+                                  : pad::default_layout();
       save_settings();
     }
     MenuPage page{"CUSTOM", {}, 0, true};
@@ -1704,7 +1702,7 @@ private:
     axis_row("Look up and down", pad::BIND_LOOK_Y);
     page.items.push_back({.text = "Buttons", .select = [this] { open_actions(); }});
     page.items.push_back({.text = "Reset to the default", .select = [this] {
-                            store_layout(pad::default_layout(settings_.swap_triggers != 0));
+                            store_layout(pad::default_layout());
                             note("Reset to the default");
                           }});
     menu_.push(std::move(page));

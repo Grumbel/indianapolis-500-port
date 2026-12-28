@@ -99,7 +99,7 @@ angle, throttle and brake itself.
 | Gamepad, joystick or wheel | |
 |---|---|
 | Left stick or wheel | steering. A wheel keeps a proportion of full lock and holds the center. A stick is finer around the center and allows less lock as speed rises. The menu can force either response. "Steering amount" scales it: 100% is full lock at full deflection. |
-| Triggers or pedals | throttle and brake, analog. On a gamepad the right trigger is throttle and the left is brake; "Gamepad triggers" swaps them. Two pedals are throttle then brake. Three are clutch, throttle, brake, and the clutch is ignored. A wheel with no pedals uses a separate pedal board. |
+| Triggers or pedals | throttle and brake, analog. On a gamepad the right trigger is throttle and the left is brake. Customize assigns either trigger, or a stick, to either pedal. Two pedals are throttle then brake. Three are clutch, throttle, brake, and the clutch is ignored. A wheel with no pedals uses a separate pedal board. |
 | Right stick | look around, on a gamepad (see below). One layout uses it for the pedals instead |
 | A, B | full throttle, brake; select in menus |
 | Brake, pressed again at a standstill | reverse, until the throttle is used |
@@ -117,7 +117,7 @@ original's increase moves the marker down, or scrolls the list down the pole.
 
 "Layout" under Controls is one of three:
 
-- **default** — the table above. "Gamepad triggers" swaps which trigger is the throttle.
+- **default** — the table above.
 - **gas and brake on the right stick** — up is gas and down is brake, both analog. Looking around stays on the default layout.
 - **custom** — "Customize" learns each axis and each button: choose a row and move that control. The assignment is kept. Start still opens this menu.
 

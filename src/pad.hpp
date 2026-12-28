@@ -461,11 +461,11 @@ inline int button_for_act(const Layout& lay, Act act) {
   return -1;
 }
 
-inline Layout default_layout(bool right_trigger_throttle) {
+inline Layout default_layout() {
   Layout lay;
   lay.steer = {AXIS_LEFTX, AxisRead::Stick, 0};
-  lay.throttle = {int8_t(right_trigger_throttle ? AXIS_RT : AXIS_LT), AxisRead::Trigger, 0};
-  lay.brake = {int8_t(right_trigger_throttle ? AXIS_LT : AXIS_RT), AxisRead::Trigger, 0};
+  lay.throttle = {AXIS_RT, AxisRead::Trigger, 0};
+  lay.brake = {AXIS_LT, AxisRead::Trigger, 0};
   lay.look_x = {AXIS_RIGHTX, AxisRead::Stick, 0};
   lay.look_y = {AXIS_RIGHTY, AxisRead::Stick, 0};
   lay.button[BTN_SOUTH] = Act::FullThrottle;
@@ -486,7 +486,7 @@ inline Layout default_layout(bool right_trigger_throttle) {
 // Up is gas, down is brake. The right stick no longer looks around, and the
 // triggers are not read. The buttons stay as in the default.
 inline Layout stick_pedal_layout() {
-  Layout lay = default_layout(true);
+  Layout lay = default_layout();
   lay.throttle = {AXIS_RIGHTY, AxisRead::StickUp, 0};
   lay.brake = {AXIS_RIGHTY, AxisRead::StickDown, 0};
   lay.look_x = {};
@@ -494,10 +494,10 @@ inline Layout stick_pedal_layout() {
   return lay;
 }
 
-inline Layout layout_for(int kind, bool right_trigger_throttle, const Layout& custom) {
+inline Layout layout_for(int kind, const Layout& custom) {
   if (kind == int(LayoutKind::StickPedals)) return stick_pedal_layout();
   if (kind == int(LayoutKind::Custom)) return custom;
-  return default_layout(right_trigger_throttle);
+  return default_layout();
 }
 
 inline bool layout_blank(const Layout& lay) {

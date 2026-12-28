@@ -25,7 +25,6 @@ struct Settings {
   int fov = 90;         // degrees across the 4:3 picture, outside a headset
   int cockpit = 0;      // in the window: 0 = the original's picture, 1 = 3D
   int cpu_speed = 8;
-  int swap_triggers = 1;  // default layout: 0 left trigger throttle, 1 right trigger throttle
   int pad_layout = 0;     // pad::LayoutKind: default, gas and brake on the right stick, custom
   pad::Layout pad_binds;  // the custom layout; the other two are built in
   int steering = 100;     // percent of full lock
@@ -71,7 +70,6 @@ struct Settings {
     f("fov", fov, 60, 140);
     f("cockpit", cockpit, 0, 1);
     f("cpu_speed", cpu_speed, 1, 16);
-    f("swap_triggers", swap_triggers, 0, 1);
     f("pad_layout", pad_layout, 0, 2);
     f("steering", steering, 40, 200);
     f("steer_response", steer_response, 0, 2);
@@ -117,7 +115,7 @@ struct Settings {
     // A custom layout with no saved row starts as the default, so the page
     // has something to edit.
     if (pad_layout == int(pad::LayoutKind::Custom) && !had_binds)
-      pad_binds = pad::default_layout(swap_triggers != 0);
+      pad_binds = pad::default_layout();
   }
   bool save(const std::filesystem::path& path) {
     std::error_code ec;

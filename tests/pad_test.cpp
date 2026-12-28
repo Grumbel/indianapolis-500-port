@@ -167,7 +167,7 @@ int main() {
   check(pad::read_for_move(pad::AXIS_RIGHTY, -9000) == pad::AxisRead::StickUp, "stick up");
   check(pad::read_for_move(pad::AXIS_RIGHTY, 9000) == pad::AxisRead::StickDown, "stick down");
 
-  const pad::Layout def = pad::default_layout(true);
+  const pad::Layout def = pad::default_layout();
   check(def.steer.axis == pad::AXIS_LEFTX && def.throttle.axis == pad::AXIS_RT && def.brake.axis == pad::AXIS_LT,
         "default pedals are the triggers, right one first");
   check(def.look_x.axis == pad::AXIS_RIGHTX && def.look_y.axis == pad::AXIS_RIGHTY, "default look is the right stick");
@@ -178,9 +178,6 @@ int main() {
         "left and right change the item");
   check(def.button[pad::BTN_SOUTH] == pad::Act::FullThrottle && def.button[pad::BTN_RIGHT_STICK] == pad::Act::LookClick,
         "A is full throttle and the stick click looks ahead");
-  const pad::Layout swapped = pad::default_layout(false);
-  check(swapped.throttle.axis == pad::AXIS_LT && swapped.brake.axis == pad::AXIS_RT, "the trigger swap");
-
   const pad::Layout stick = pad::stick_pedal_layout();
   check(stick.throttle.axis == pad::AXIS_RIGHTY && stick.throttle.read == pad::AxisRead::StickUp, "gas is stick up");
   check(stick.brake.axis == pad::AXIS_RIGHTY && stick.brake.read == pad::AxisRead::StickDown, "brake is stick down");
@@ -212,10 +209,10 @@ int main() {
         "the stick layout comes back");
   check(!pad::parse_layout("nope", lay_round) && !pad::layout_blank(def) && pad::layout_blank(pad::Layout{}),
         "a bad line is refused and an empty layout is blank");
-  check(pad::layout_for(int(pad::LayoutKind::StickPedals), true, def).brake.read == pad::AxisRead::StickDown,
+  check(pad::layout_for(int(pad::LayoutKind::StickPedals), def).brake.read == pad::AxisRead::StickDown,
         "the stick kind ignores a saved custom layout");
-  check(pad::layout_for(int(pad::LayoutKind::Default), false, stick).throttle.axis == pad::AXIS_LT,
-        "the default kind follows the trigger swap");
+  check(pad::layout_for(int(pad::LayoutKind::Default), stick).throttle.axis == pad::AXIS_RT,
+        "the default kind uses the right trigger");
 
   if (!failures) printf("ok\n");
   return failures != 0;
