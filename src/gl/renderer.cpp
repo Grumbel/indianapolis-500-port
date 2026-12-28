@@ -265,13 +265,13 @@ void main() {
 const char* const PANEL_VERTEX = R"(uniform vec3 eye, right, up, forward;
 uniform vec4 edges;   // tangents: left, right, bottom, top
 uniform vec4 panel;   // left, right, top, bottom, in meters
-uniform float distance;
+uniform float panel_distance;  // `distance` is a built-in; Mali will not redeclare it
 uniform vec4 part;    // of the texture: left, top, right, bottom
 out vec2 uv;
 void main() {
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
   uv = mix(part.xy, part.zw, corner);
-  vec3 a = vec3(mix(panel.xz, panel.yw, corner), distance) - eye;
+  vec3 a = vec3(mix(panel.xz, panel.yw, corner), panel_distance) - eye;
   vec3 p = vec3(dot(a, right), dot(a, up), dot(a, forward));
   vec2 t = vec2(2.0 * p.x - (edges.x + edges.y) * p.z, 2.0 * p.y - (edges.z + edges.w) * p.z) / vec2(edges.y - edges.x, edges.w - edges.z);
   gl_Position = vec4(t, 0.0, p.z);
@@ -1009,7 +1009,7 @@ void Renderer::draw_panel(const Eye& e, unsigned tex, float distance, float left
   vec("forward", e.forward);
   f.Uniform4f(at("edges"), e.left, e.right_edge, e.bottom, e.top);
   f.Uniform4f(at("panel"), left, right, top, bottom);
-  f.Uniform1f(at("distance"), distance);
+  f.Uniform1f(at("panel_distance"), distance);
   f.Uniform4f(at("part"), part[0], part[1], part[2], part[3]);
   f.Uniform1i(at("picture"), tex == mirrors_tex_);
   f.Uniform1i(at("premultiplied"), tex == menu_tex_);
