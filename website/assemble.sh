@@ -52,14 +52,14 @@ done
 newest=$(jq -rs 'max_by(.revCount // 0) | .version // "unknown"' "$src"/versions/*.json)
 same=$(jq -rs 'map(.version) | unique | length' "$src"/versions/*.json)
 if [[ "$newest" == *-dev* ]]; then
-  kind="a development snapshot"
+  kind="development build"
 else
-  kind="a release"
+  kind="release"
 fi
 if [ "$same" = 1 ]; then
-  note="$kind; every file below is built from the same revision."
+  note="$kind, all files below from the same commit."
 else
-  note="$kind; each file below shows the revision it was built from; a build that failed keeps its previous version."
+  note="$kind; each file shows the commit it came from (failed builds keep their previous version)."
 fi
 
 sed -e "s|@version@|$newest|g" \

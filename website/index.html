@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Indianapolis 500: Spec-89</title>
-<meta name="description" content="Indianapolis 500: Spec-89, a port of the 1990 Amiga game. Play it in the browser, on Windows, or on an R36S. The original disk is not included.">
+<meta name="description" content="Indianapolis 500: Spec-89, a port of the 1990 Amiga game with OpenGL 3D rendering and OpenXR VR support. Play on Windows, Linux, R36S, or in the browser. Bring your own disk image.">
 <style>
 :root {
   --paper: #12110e;
@@ -97,9 +97,10 @@ footer {
 </header>
 
 <h1 id="top">Indianapolis 500<span>: Spec-89</span></h1>
-<p class="lede">The 1990 Amiga game, running on the original code, with a 3D view drawn at the size of the window.</p>
-<p>This is a port of <em>Indianapolis 500: The Simulation</em> (Papyrus Design Group / Electronic Arts). The game's own program drives an emulated Amiga: a 68000, the blitter, the copper, sprites, Paula and the CIAs. Practice, qualifying, the race, and the car settings are the original ones. The 3D view is drawn again with OpenGL, smoothly, from a model of the whole track read out of the game's data. Cockpit, text and menus stay as they are.</p>
-<p>The original disk is not included. You need an ADF image, or the ZIP file it came in.</p>
+<p class="lede">The 1990 Amiga racing sim, with an OpenGL 3D renderer and VR support.</p>
+<p>Spec-89 runs the original <em>Indianapolis 500: The Simulation</em> (Papyrus Design Group / Electronic Arts) code on a built-in Amiga emulator (68000 CPU, blitter, copper, sprites, Paula audio and disk DMA, and CIAs). No Kickstart ROM is needed. Physics, AI drivers, car setups, practice, qualifying, and races all behave like the original game.</p>
+<p>The 3D view is replaced with an OpenGL renderer that draws the track from the game's own geometry and interpolates between the original 15 Hz simulation steps for smooth motion. It adds 3D car models, shadows, directional lighting, distance haze, widescreen support, an adjustable field of view, and an optional 3D cockpit with spinning wheels (including damage), working instruments, and mirror reflections. Press <code>Alt+G</code> to toggle back to the original Amiga picture.</p>
+<p>You need your own copy of the original disk as an ADF image or a ZIP file containing one (the <code>[a2]</code> dump is recommended). No game data is included.</p>
 
 <h2 id="download">Download</h2>
 <p class="ver">Version <span class="rev">@version@</span> — @version-note@</p>
@@ -115,28 +116,33 @@ footer {
 
 <details open>
   <summary>Windows</summary>
-  <p>Extract the ZIP and put an ADF image, or a ZIP file with one inside, in that folder, then start <code>indy89.exe</code>. Passing the file on the command line, or dropping it onto <code>indy89.exe</code>, does the same. The 3D view is OpenGL 3.3. Arrow keys or a gamepad drive. F12 opens the port menu, F11 switches to full screen. Changes to the disk and savestates stay in <code>%LOCALAPPDATA%\indy89</code>.</p>
+  <p>Extract the ZIP, put an ADF image (or a ZIP containing one) in the same folder, and run <code>indy89.exe</code>. Passing the file on the command line or dragging it onto <code>indy89.exe</code> also works. Uses OpenGL 3.3 and supports OpenXR VR headsets (via <code>--vr</code> or <strong>Graphics → VR Headset</strong> in the menu). Disk saves and savestates go in <code>%LOCALAPPDATA%\indy89</code>; settings go in <code>%APPDATA%\indy89</code>.</p>
 </details>
 <details>
   <summary>R36S, ArkOS and other PortMaster handhelds</summary>
-  <p>Put the zip in <code>ports/PortMaster/autoinstall/</code> and start PortMaster once, or unzip <code>Indy89.sh</code> and the <code>indy89/</code> folder into <code>/roms/ports/</code>. Then copy an ADF image, or a ZIP file with one inside, into <code>ports/indy89/</code>. The picture is OpenGL ES 3.0 on the 640×480 screen. Saves stay in <code>indy89/conf/</code>.</p>
+  <p>Put the zip in <code>ports/PortMaster/autoinstall/</code> and start PortMaster once, or extract <code>Indy89.sh</code> and the <code>indy89/</code> folder into <code>/roms/ports/</code>. Copy an ADF image (or a ZIP containing one) into <code>ports/indy89/</code>. Runs at 640×480 with OpenGL ES 3.0. Saves and settings are stored in <code>indy89/conf/</code>. <code>Select+Start</code> quits.</p>
 </details>
 <details>
   <summary>Browser</summary>
-  <p><a href="wasm/">Open the page</a> and choose the disk. Nothing is uploaded: the disk and the saves stay in this browser, for this address. Drawing is WebGL 2. A gamepad works. F12 opens the port menu.</p>
+  <p><a href="wasm/">Launch in the browser</a> and select your disk image (ADF or ZIP). Everything runs locally via WebGL 2; nothing is uploaded. Your disk image and saves are kept in browser storage for this site. Gamepads are supported.</p>
 </details>
 <details>
   <summary>Linux</summary>
-  <p>With Nix flakes:</p>
+  <p>Run it directly with Nix:</p>
   <pre>nix run github:indy89/indy89</pre>
-  <p>Put an ADF image, or a ZIP file with one inside, in the current directory. Passing that file on the command line works as well. Or build it with CMake, SDL3 and zlib. <code>--help</code> lists the options. A headset works here, with <code>--vr</code>, through OpenXR.</p>
+  <p>Place an ADF image (or a ZIP containing one) in the current directory, or pass its path on the command line. You can also build from source with CMake, SDL3, and zlib (plus the OpenXR loader for VR). Run with <code>--help</code> for CLI options.</p>
 </details>
 
-<h2>What you drive with</h2>
-<p>Arrow keys or a gamepad. On a pad the left stick or a wheel steers, the triggers are throttle and brake, and the right stick looks around. The shoulders change the screen, and the D-pad changes the value or the item. Controls can put gas and brake on the right stick, or rebind the axes and buttons. The brake, pressed again at a standstill, engages reverse until you use the throttle. F12 is the port's menu: savestates, graphics, controls. The game saves to its own disk; the image you pass is left untouched, and the changes go to a copy beside the savestates.</p>
+<h2>VR</h2>
+<p>Linux and Windows builds support OpenXR headsets through SteamVR, Monado, or WiVRn. Start with <code>--vr</code> or turn it on at runtime from <strong>Graphics → VR Headset</strong> in the port menu. <strong>Auto</strong> mode returns the window to the regular view when you take the headset off and switches back when you put it on. Press <code>Ctrl+R</code> or click the right stick to recenter. You can also choose between a level or banking horizon and stereo or wide-angle mirrors under Graphics.</p>
+
+<h2>Controls and saving</h2>
+<p>Play with the keyboard (arrow keys or numpad), mouse, gamepad, joystick, or steering wheel. On a gamepad, the left stick steers, the triggers handle throttle and brake, and the right stick looks around (automatically switching to the 3D cockpit when turned away from center). Press brake again at a standstill to engage reverse until you hit the throttle. LB and RB cycle through the F1–F10 car setup screens and pit crew, and the D-pad navigates items and values. You can switch to right-stick gas/brake or rebind everything in the Controls menu, including per-device mappings for plain joysticks.</p>
+<p>Press <code>F12</code> (or Start on a gamepad) for the port menu: savestates, graphics, VR, controls, CPU speed, and <em>Skip intro</em>. <code>F11</code> or <code>Alt+Return</code> toggles fullscreen, and <code>Alt+G</code> switches between OpenGL and the original Amiga renderer.</p>
+<p>There are ten savestate slots with timestamps and screenshots. In-game disk saves never modify your original ADF or ZIP; changes go to a separate copy stored alongside the savestates.</p>
 
 <footer>
-  <p>GPL-3.0-or-later. Source: <a href="https://github.com/indy89/indy89">indy89/indy89</a>. The game itself remains the work of Papyrus Design Group and Electronic Arts; this page distributes the port only.</p>
+  <p>Licensed under GPL-3.0-or-later. Source on <a href="https://github.com/indy89/indy89">GitHub</a>. <em>Indianapolis 500: The Simulation</em> belongs to Papyrus Design Group and Electronic Arts; only the port is distributed here.</p>
 </footer>
 </div>
 </body>
