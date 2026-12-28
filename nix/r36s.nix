@@ -219,7 +219,16 @@ let
     installPhase = ''
       mkdir -p $out/indy89/libs
       install -m755 ${r36s}/bin/indy89 $out/indy89/indy89
-      cp -a ${sdl3}/lib/libSDL3.so* $out/indy89/libs/
+      # CMake installs libSDL3.so and libSDL3.so.0 as symlinks to the
+      # versioned file. PortMaster copies onto exFAT, which cannot store
+      # a symlink, and the loader looks up the SONAME by name.
+      cp -L ${sdl3}/lib/libSDL3.so.0 $out/indy89/libs/libSDL3.so.0
+      chmod 755 $out/indy89/libs/libSDL3.so.0
+      if find $out -type l | grep -q .; then
+        echo "the port contains a symlink; PortMaster cannot install those" >&2
+        find $out -type l >&2
+        exit 1
+      fi
       cp ${source}/LICENSES/GPL-3.0-or-later.txt $out/indy89/LICENSE.txt
       cp ${source}/mk/r36s/Indy89.sh $out/Indy89.sh
       chmod +x $out/Indy89.sh
