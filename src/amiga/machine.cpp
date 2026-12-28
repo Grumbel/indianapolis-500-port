@@ -8,6 +8,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 
 namespace amiga {
 
@@ -21,6 +22,12 @@ constexpr uint32_t BOOT_IOREQ = 0x6F800;  // the trackdisk.device request passed
 constexpr uint32_t CHIP_FREE = CHIP_SIZE - 0x10000;  // reported by AvailMem
 constexpr int EXEC_VECTORS = 105;
 constexpr uint16_t EXEC_TRAP = 0xA000;
+
+uint64_t mono_ns() {
+  timespec ts{};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
+}
 }  // namespace
 
 Machine::Machine(const Config& config)
@@ -141,8 +148,24 @@ void Machine::finish_blit() {
   raise(INT_BLIT);
 }
 
+void Machine::zone_begin(uint64_t& bucket) {
+  if (!host_time_on_) return;
+  uint64_t n = mono_ns();
+  if (zone_depth_) *zone_stack_[zone_depth_ - 1] += n - zone_mark_;
+  zone_stack_[zone_depth_++] = &bucket;
+  zone_mark_ = n;
+}
+
+void Machine::zone_end() {
+  if (!host_time_on_) return;
+  uint64_t n = mono_ns();
+  *zone_stack_[--zone_depth_] += n - zone_mark_;
+  zone_mark_ = n;
+}
+
 void Machine::run_line() {
   int64_t end = line_start_ + int64_t(line_clocks_) * config_.cpu_speed;
+  zone_begin(host_time_.cpu);
   while (cpu.cycles < end && !halted_) {
     if (blit_busy_ && cpu.cycles >= blit_done_) finish_blit();
     if (irq_level_ > cpu.imask) cpu.interrupt(irq_level_);
@@ -152,15 +175,25 @@ void Machine::run_line() {
     }
     if (cpu.pc / 2 < hooks_.size() && hooks_[cpu.pc / 2]) [[unlikely]] {
       const uint8_t who = hooks_[cpu.pc / 2];
+      zone_begin(host_time_.hooks);
       for (size_t i = 0; i < observers_.size(); ++i)
         if (who & (1 << i)) observers_[i]->execute(*this, cpu.pc);
+      zone_end();
     }
     if (profile) [[unlikely]] step_profiled();
     else cpu.step();
   }
+  zone_end();
+  zone_begin(host_time_.display);
   render_line();
+  zone_end();
+  zone_begin(host_time_.audio);
   audio_line();
+  zone_end();
+  zone_begin(host_time_.disk);
   disk_line();
+  zone_end();
+  zone_begin(host_time_.rest);
   keyboard_line();
   cia_[1].tod_tick();  // horizontal sync
   line_start_ = end;
@@ -172,6 +205,7 @@ void Machine::run_line() {
     frame_done_ = true;
   }
   sync_cias();
+  zone_end();
 }
 
 void Machine::run_frame() {
@@ -354,6 +388,7 @@ void Machine::custom_write(uint32_t r, uint16_t v) {
       }
       int per_word = 8;  // clocks
       blitting_ = true;
+      zone_begin(host_time_.blit);
       if (reg(0x042) & 1) {
         blit_line(h);
         w = 1;
@@ -362,7 +397,12 @@ void Machine::custom_write(uint32_t r, uint16_t v) {
         int con = reg(0x040);
         per_word = 4 + ((con & 0x400) ? 2 : 0) + ((con & 0x300) == 0x300 ? 2 : 0);
       }
+      zone_end();
       blitting_ = false;
+      if (host_time_on_) {
+        ++host_time_.blits;
+        host_time_.blit_words += uint64_t(w) * uint64_t(h);
+      }
       blit_busy_ = true;
       blit_done_ = cpu.cycles + int64_t(w) * h * per_word * config_.cpu_speed;
       return;
@@ -456,6 +496,7 @@ void Machine::disk_line() {
   // One MFM word every 32 us.
   dsk_words_ += line_clocks_ / clock_hz_ / 32e-6 * (dsk_active_ ? config_.disk_speed : 1);
   for (; dsk_words_ >= 1; dsk_words_ -= 1) {
+    if (host_time_on_) ++host_time_.disk_words;
     bool index = false;
     uint16_t w = floppy.read_word(index);
     if (index) { cia_[1].request(Cia::FLAG); update_irq(); }

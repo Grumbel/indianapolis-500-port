@@ -111,6 +111,22 @@ public:
   std::unique_ptr<Profile> profile;
   bool write_profile(const std::string& path) const;
 
+  // Host time inside the emulator, for --stats. Nothing is recorded until enabled.
+  struct HostTime {
+    uint64_t cpu = 0;      // the interpreter, without blits and observer hooks
+    uint64_t blit = 0;     // area and line blits, carried out at once
+    uint64_t display = 0;  // copper, bitplanes and sprites
+    uint64_t disk = 0;     // floppy DMA, including MFM encoding
+    uint64_t audio = 0;
+    uint64_t hooks = 0;    // observers, such as the OpenGL scene capture
+    uint64_t rest = 0;     // keyboard, CIAs and the end of the scanline
+    uint64_t blits = 0;
+    uint64_t blit_words = 0;
+    uint64_t disk_words = 0;
+  };
+  void enable_host_time() { host_time_on_ = true; }
+  const HostTime& host_time() const { return host_time_; }
+
   m68k::Cpu cpu;
   Floppy floppy;
 
@@ -165,6 +181,8 @@ private:
   // timing
   void sync_cias();
   void run_line();
+  void zone_begin(uint64_t& bucket);
+  void zone_end();
   void raise(uint16_t bit);
   void update_irq();
   bool exec_call();
@@ -213,6 +231,11 @@ private:
   int irq_level_ = 0;
   int64_t blit_done_ = 0;  // cpu.cycles when the running blit completes
   bool blit_busy_ = false;
+  bool host_time_on_ = false;
+  HostTime host_time_{};
+  uint64_t* zone_stack_[8] = {};
+  int zone_depth_ = 0;
+  uint64_t zone_mark_ = 0;
 
   std::array<uint16_t, 256> regs_{};
   uint16_t dmacon_ = 0, intena_ = 0, intreq_ = 0, adkcon_ = 0;

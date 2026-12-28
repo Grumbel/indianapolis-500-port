@@ -35,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -69,11 +70,17 @@ void persist_files() {
 constexpr int AUDIO_RATE = 48000;
 constexpr const char* TITLE = "Indianapolis 500: Spec-89";
 
+uint64_t mono_ns() {
+  timespec ts{};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
+}
+
 struct Options {
   amiga::Machine::Config machine;
   std::string disk, script, wav, save_dir;
   int scale = 3, cpu_speed = 0;
-  bool fullscreen = false, headless = false, save = true, skip_intro = false, vr = false;
+  bool fullscreen = false, headless = false, save = true, skip_intro = false, vr = false, stats = false;
   int opengl = -1;  // -1: if there is a window
   int msaa = 8;
   long frames = -1;
@@ -107,6 +114,7 @@ void usage(FILE* out) {
           "  --script FILE      play back scripted input (see src/script.hpp)\n"
           "  --frames N         quit after N frames\n"
           "  --wav FILE         record the sound\n"
+          "  --stats            print host time in the CPU, blitter, display and disk\n"
           "  --verbose          log disk accesses\n");
 }
 
@@ -350,6 +358,10 @@ private:
 public:
   int run() {
     m_.set_host(this);
+    if (opt_.stats) {
+      m_.enable_host_time();
+      stat_start_ = mono_ns();
+    }
     if (opt_.skip_intro || settings_.skip_intro) begin_skip();
 #ifdef __EMSCRIPTEN__
     // A blocking loop never returns to the browser, so input and WebGL stall.
@@ -369,7 +381,40 @@ public:
   }
 
 private:
-  void finish() { store_.update(m_.floppy, true); }
+  void finish() {
+    if (opt_.stats) print_stats();
+    store_.update(m_.floppy, true);
+  }
+
+  void print_stats() const {
+    const uint64_t frames = m_.frame_count();
+    const double wall = double(mono_ns() - stat_start_) / 1e9;
+    const double emu = frames / m_.frames_per_second();
+    const amiga::Machine::HostTime& t = m_.host_time();
+    fprintf(stderr, "stats: %llu frames, %.2f s emulated, %.2f s wall (%.2fx)\n",
+            (unsigned long long)frames, emu, wall, wall > 0 ? emu / wall : 0);
+    auto row = [&](const char* name, uint64_t ns) {
+      const double ms = double(ns) / 1e6;
+      fprintf(stderr, "  %-12s %8.0f ms  %6.2f ms/frame\n", name, ms, frames ? ms / double(frames) : 0);
+    };
+    row("cpu", t.cpu);
+    row("blitter", t.blit);
+    row("display", t.display);
+    row("disk", t.disk);
+    row("audio", t.audio);
+    row("hooks", t.hooks);
+    row("chip rest", t.rest);
+    row("scene", stat_scene_);
+    row("gl draw", stat_draw_);
+    row("gl swap", stat_swap_);
+    row("soft present", stat_soft_);
+    row("pace", stat_pace_);
+    const uint64_t accounted = t.cpu + t.blit + t.display + t.disk + t.audio + t.hooks + t.rest
+                             + stat_scene_ + stat_draw_ + stat_swap_ + stat_soft_ + stat_pace_;
+    row("unaccounted", uint64_t(std::max(0.0, wall * 1e9 - double(accounted))));
+    fprintf(stderr, "  blits %llu, words %llu; disk words %llu\n",
+            (unsigned long long)t.blits, (unsigned long long)t.blit_words, (unsigned long long)t.disk_words);
+  }
 
   void begin_skip() {
     skipping_ = true;
@@ -409,7 +454,11 @@ private:
       next_frame_ = SDL_GetPerformanceCounter();
       return true;
     }
-    if (scene_) scene_->update();
+    if (scene_) {
+      const uint64_t t = opt_.stats ? mono_ns() : 0;
+      scene_->update();
+      if (opt_.stats) stat_scene_ += mono_ns() - t;
+    }
     controls_.update();
     head_.advance(1 / m_.frames_per_second());
     m_.run_frame();
@@ -465,7 +514,9 @@ public:
     }
     if (opt_.headless) return;
     if (!vr_) present();
+    const uint64_t t = opt_.stats ? mono_ns() : 0;
     pace(audio, n);
+    if (opt_.stats) stat_pace_ += mono_ns() - t;
   }
 
 private:
@@ -482,12 +533,24 @@ private:
     if (gl_) {
       int w = 0, h = 0;
       SDL_GetWindowSizeInPixels(win_, &w, &h);
+      if (opt_.stats && !stat_size_) {
+        stat_size_ = true;
+        fprintf(stderr, "stats: opengl picture %dx%d, msaa %d\n", w, h, opt_.msaa);
+      }
       gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
       const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
+      const uint64_t t0 = opt_.stats ? mono_ns() : 0;
       gl_->draw(m_, *scene_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look(), window(ahead), w, h);
+      const uint64_t t1 = opt_.stats ? mono_ns() : 0;
       SDL_GL_SwapWindow(win_);
+      if (opt_.stats) {
+        const uint64_t t2 = mono_ns();
+        stat_draw_ += t1 - t0;
+        stat_swap_ += t2 - t1;
+      }
       return;
     }
+    const uint64_t t0 = opt_.stats ? mono_ns() : 0;
     SDL_UpdateTexture(tex_, nullptr, m_.framebuffer().data(), amiga::FB_W * 4);
     SDL_SetRenderDrawColor(ren_, 0, 0, 0, 255);
     SDL_RenderClear(ren_);
@@ -497,6 +560,7 @@ private:
       SDL_RenderTexture(ren_, menu_tex_, nullptr, nullptr);
     }
     SDL_RenderPresent(ren_);
+    if (opt_.stats) stat_soft_ += mono_ns() - t0;
   }
 
   // In the headset, with the middle of an eye's picture in the window. Waits
@@ -1914,6 +1978,8 @@ private:
   std::unique_ptr<gl::Vr> vr_;
   game::Timeline timeline_;
   bool skipping_ = false;
+  uint64_t stat_start_ = 0, stat_scene_ = 0, stat_draw_ = 0, stat_swap_ = 0, stat_soft_ = 0, stat_pace_ = 0;
+  bool stat_size_ = false;
   Intro intro_;
   bool use_gl_ = false;
   SDL_AudioStream* audio_ = nullptr;
@@ -1984,6 +2050,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
     else if (a == "--script") opt.script = value();
     else if (a == "--frames") opt.frames = number();
     else if (a == "--wav") opt.wav = value();
+    else if (a == "--stats") opt.stats = true;
     else if (a == "--verbose") opt.machine.verbose = true;
     else if (a.size() > 1 && a[0] == '-') { fprintf(stderr, "indy89: unknown option %s\n", a.c_str()); return false; }
     else if (opt.disk.empty()) opt.disk = a;
