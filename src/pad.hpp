@@ -340,8 +340,317 @@ inline bool parse_joymap(const std::string& body, std::string& guid, DeviceMap& 
   return *p == '\0';
 }
 
+// Gamepad axes in SDL's order. A layout binds these, then the front end
+// reads them with SDL_GetGamepadAxis. A plain joystick keeps its own axes.
+constexpr int AXIS_LEFTX = 0, AXIS_LEFTY = 1, AXIS_RIGHTX = 2, AXIS_RIGHTY = 3;
+constexpr int AXIS_LT = 4, AXIS_RT = 5, AXIS_COUNT = 6;
+constexpr int BIND_STEER = 0, BIND_THROTTLE = 1, BIND_BRAKE = 2, BIND_LOOK_X = 3, BIND_LOOK_Y = 4;
+
+// What a button does while driving. Start and Guide always open the port's
+// menu, so they are not actions. The numbers are the ones stored in settings.
+enum class Act : uint8_t {
+  None = 0,
+  FullThrottle = 1,
+  FullBrake = 2,
+  Cruise = 3,
+  Confirm = 4,
+  GameMenu = 5,
+  PrevScreen = 6,
+  NextScreen = 7,
+  Raise = 8,
+  Lower = 9,
+  PrevItem = 10,
+  NextItem = 11,
+  LookClick = 12,
+};
+
+enum class LayoutKind : uint8_t { Default = 0, StickPedals = 1, Custom = 2 };
+
+// How far along an axis counts. A stick used as a pedal is one direction:
+// up is the negative half, down is the positive half. The other half stays
+// free, so gas and brake can share the right stick.
+enum class AxisRead : uint8_t { None = 0, Stick = 1, Trigger = 2, StickUp = 3, StickDown = 4 };
+
+struct AxisBind {
+  int8_t axis = -1;
+  AxisRead read = AxisRead::None;
+  int8_t invert = 0;
+};
+
+struct Layout {
+  AxisBind steer, throttle, brake, look_x, look_y;
+  Act button[BUTTON_COUNT]{};
+};
+
+inline bool is_tap(Act a) {
+  return a == Act::PrevScreen || a == Act::NextScreen || a == Act::Raise || a == Act::Lower || a == Act::PrevItem ||
+         a == Act::NextItem;
+}
+
+// The value keys repeat while held. A screen or an item changes once per press.
+inline bool repeats(Act a) { return a == Act::Raise || a == Act::Lower; }
+
+// 0 at rest, 1 at full. `up` is the negative half of a stick.
+inline float stick_half(int raw, bool up) {
+  const float x = axis(raw, 3500, 32000);
+  if (up) return x < 0 ? -x : 0;
+  return x > 0 ? x : 0;
+}
+
+inline float axis_pedal(int raw, AxisRead read) {
+  switch (read) {
+    case AxisRead::Trigger: return trigger(raw);
+    case AxisRead::StickUp: return stick_half(raw, true);
+    case AxisRead::StickDown: return stick_half(raw, false);
+    case AxisRead::Stick: return std::abs(gamepad_stick(raw, false));
+    default: return 0;
+  }
+}
+
+inline const char* act_name(Act a) {
+  switch (a) {
+    case Act::FullThrottle: return "full throttle";
+    case Act::FullBrake: return "full brake";
+    case Act::Cruise: return "cruise";
+    case Act::Confirm: return "confirm";
+    case Act::GameMenu: return "game menu";
+    case Act::PrevScreen: return "previous screen";
+    case Act::NextScreen: return "next screen";
+    case Act::Raise: return "raise";
+    case Act::Lower: return "lower";
+    case Act::PrevItem: return "previous item";
+    case Act::NextItem: return "next item";
+    case Act::LookClick: return "look ahead";
+    default: return "unused";
+  }
+}
+
+inline const char* button_name(int which) {
+  static constexpr const char* names[] = {
+      "A", "B", "X", "Y", "Back", "Guide", "Start", "Left stick click", "Right stick click",
+      "Left shoulder", "Right shoulder", "D-pad up", "D-pad down", "D-pad left", "D-pad right"};
+  if (which < 0 || which >= BUTTON_COUNT) return "Button";
+  return names[which];
+}
+
+inline const char* axis_name(int axis) {
+  switch (axis) {
+    case AXIS_LEFTX: return "left stick X";
+    case AXIS_LEFTY: return "left stick Y";
+    case AXIS_RIGHTX: return "right stick X";
+    case AXIS_RIGHTY: return "right stick Y";
+    case AXIS_LT: return "left trigger";
+    case AXIS_RT: return "right trigger";
+    default: return "axis";
+  }
+}
+
+inline std::string axis_label(AxisBind b) {
+  if (b.axis < 0 || b.read == AxisRead::None) return "not set";
+  std::string text = axis_name(b.axis);
+  if (b.read == AxisRead::StickUp) text += " up";
+  else if (b.read == AxisRead::StickDown) text += " down";
+  if (b.invert) text += ", reversed";
+  return text;
+}
+
+inline int button_for_act(const Layout& lay, Act act) {
+  if (act == Act::None) return -1;
+  for (int i = 0; i < BUTTON_COUNT; ++i)
+    if (lay.button[i] == act) return i;
+  return -1;
+}
+
+inline Layout default_layout(bool right_trigger_throttle) {
+  Layout lay;
+  lay.steer = {AXIS_LEFTX, AxisRead::Stick, 0};
+  lay.throttle = {int8_t(right_trigger_throttle ? AXIS_RT : AXIS_LT), AxisRead::Trigger, 0};
+  lay.brake = {int8_t(right_trigger_throttle ? AXIS_LT : AXIS_RT), AxisRead::Trigger, 0};
+  lay.look_x = {AXIS_RIGHTX, AxisRead::Stick, 0};
+  lay.look_y = {AXIS_RIGHTY, AxisRead::Stick, 0};
+  lay.button[BTN_SOUTH] = Act::FullThrottle;
+  lay.button[BTN_EAST] = Act::FullBrake;
+  lay.button[BTN_WEST] = Act::Cruise;
+  lay.button[BTN_NORTH] = Act::Confirm;
+  lay.button[BTN_BACK] = Act::GameMenu;
+  lay.button[BTN_LEFT_SHOULDER] = Act::PrevScreen;
+  lay.button[BTN_RIGHT_SHOULDER] = Act::NextScreen;
+  lay.button[BTN_DPAD_UP] = Act::Raise;
+  lay.button[BTN_DPAD_DOWN] = Act::Lower;
+  lay.button[BTN_DPAD_LEFT] = Act::PrevItem;
+  lay.button[BTN_DPAD_RIGHT] = Act::NextItem;
+  lay.button[BTN_RIGHT_STICK] = Act::LookClick;
+  return lay;
+}
+
+// Up is gas, down is brake. The right stick no longer looks around, and the
+// triggers are not read. The buttons stay as in the default.
+inline Layout stick_pedal_layout() {
+  Layout lay = default_layout(true);
+  lay.throttle = {AXIS_RIGHTY, AxisRead::StickUp, 0};
+  lay.brake = {AXIS_RIGHTY, AxisRead::StickDown, 0};
+  lay.look_x = {};
+  lay.look_y = {};
+  return lay;
+}
+
+inline Layout layout_for(int kind, bool right_trigger_throttle, const Layout& custom) {
+  if (kind == int(LayoutKind::StickPedals)) return stick_pedal_layout();
+  if (kind == int(LayoutKind::Custom)) return custom;
+  return default_layout(right_trigger_throttle);
+}
+
+inline bool layout_blank(const Layout& lay) {
+  const AxisBind* axes[] = {&lay.steer, &lay.throttle, &lay.brake, &lay.look_x, &lay.look_y};
+  for (const AxisBind* a : axes)
+    if (a->axis >= 0 && a->read != AxisRead::None) return false;
+  for (Act a : lay.button)
+    if (a != Act::None) return false;
+  return true;
+}
+
+// A whole stick, or a trigger, occupies the axis. The two halves do not.
+inline bool axis_conflicts(AxisBind a, AxisBind b) {
+  if (a.axis < 0 || b.axis < 0 || a.axis != b.axis) return false;
+  if (a.read == AxisRead::None || b.read == AxisRead::None) return false;
+  if (a.read == AxisRead::Stick || b.read == AxisRead::Stick) return true;
+  if (a.read == AxisRead::Trigger || b.read == AxisRead::Trigger) return true;
+  return a.read == b.read;
+}
+
+inline AxisBind* bind_slot(Layout& lay, int slot) {
+  switch (slot) {
+    case BIND_STEER: return &lay.steer;
+    case BIND_THROTTLE: return &lay.throttle;
+    case BIND_BRAKE: return &lay.brake;
+    case BIND_LOOK_X: return &lay.look_x;
+    case BIND_LOOK_Y: return &lay.look_y;
+    default: return nullptr;
+  }
+}
+
+// Steering and looking use the whole axis. The latest binding keeps it when
+// two ask for the same movement.
+inline void assign_axis(Layout& lay, int slot, AxisBind bind) {
+  AxisBind* mine = bind_slot(lay, slot);
+  if (!mine) return;
+  if (bind.axis < 0 || bind.read == AxisRead::None) {
+    *mine = {};
+    return;
+  }
+  if (slot == BIND_STEER || slot == BIND_LOOK_X || slot == BIND_LOOK_Y) bind.read = AxisRead::Stick;
+  for (int i = 0; i < 5; ++i) {
+    AxisBind* other = bind_slot(lay, i);
+    if (other != mine && axis_conflicts(*other, bind)) *other = {};
+  }
+  *mine = bind;
+}
+
+// One button owns the action. Start and Guide are not assigned: they open
+// the port's menu.
+inline void assign_act(Layout& lay, int button, Act act) {
+  if (button < 0 || button >= BUTTON_COUNT || button == BTN_START || button == BTN_GUIDE) return;
+  if (act != Act::None)
+    for (Act& have : lay.button)
+      if (have == act) have = Act::None;
+  lay.button[button] = act;
+}
+
+inline void clear_act(Layout& lay, Act act) {
+  if (act == Act::None) return;
+  for (Act& have : lay.button)
+    if (have == act) have = Act::None;
+}
+
+inline std::string format_axis_bind(AxisBind b) {
+  if (b.axis < 0 || b.read == AxisRead::None) return "-";
+  return std::to_string(int(b.axis)) + ":" + std::to_string(int(b.read)) + ":" + std::to_string(b.invert ? 1 : 0);
+}
+
+inline std::string format_layout(const Layout& lay) {
+  std::string out = format_axis_bind(lay.steer);
+  out += "," + format_axis_bind(lay.throttle);
+  out += "," + format_axis_bind(lay.brake);
+  out += "," + format_axis_bind(lay.look_x);
+  out += "," + format_axis_bind(lay.look_y);
+  for (Act a : lay.button) out += "," + std::to_string(int(a));
+  return out;
+}
+
+inline bool parse_layout(const std::string& body, Layout& lay) {
+  Layout next;
+  const char* p = body.c_str();
+  auto field = [&](int& out) {
+    char* end = nullptr;
+    const long value = std::strtol(p, &end, 10);
+    if (end == p) return false;
+    out = int(value);
+    p = end;
+    return true;
+  };
+  AxisBind* axes[] = {&next.steer, &next.throttle, &next.brake, &next.look_x, &next.look_y};
+  for (int n = 0; n < 5; ++n) {
+    AxisBind b;
+    if (*p == '-') {
+      ++p;
+    } else {
+      int axis = 0, read = 0, invert = 0;
+      if (!field(axis) || *p++ != ':' || !field(read) || *p++ != ':' || !field(invert)) return false;
+      if (axis < 0 || axis > 15 || read < 1 || read > 4) return false;
+      b.axis = int8_t(axis);
+      b.read = AxisRead(read);
+      b.invert = invert ? 1 : 0;
+    }
+    *axes[n] = b;
+    if (*p++ != ',') return false;
+  }
+  for (int n = 0; n < BUTTON_COUNT; ++n) {
+    int act = 0;
+    if (!field(act) || act < 0 || act > int(Act::LookClick)) return false;
+    next.button[n] = Act(act);
+    if (n + 1 < BUTTON_COUNT) {
+      if (*p++ != ',') return false;
+    }
+  }
+  if (*p != '\0') return false;
+  lay = next;
+  return true;
+}
+
 // How far an axis must move before a mapping dialog accepts it.
 constexpr int CAPTURE_AXIS = 8000;
+
+// The direction a capture saw. A trigger is the whole axis. A stick is the
+// half that moved, so gas can be up and brake down.
+inline AxisRead read_for_move(int axis, int delta) {
+  if (axis == AXIS_LT || axis == AXIS_RT) return AxisRead::Trigger;
+  return delta < 0 ? AxisRead::StickUp : AxisRead::StickDown;
+}
+
+struct AxisMove {
+  bool found = false;
+  int axis = -1;
+  int delta = 0;
+};
+
+inline AxisMove capture_axis(const int* base, const int* now, int n) {
+  AxisMove move;
+  int best = -1, mag = CAPTURE_AXIS;
+  if (!base || !now) return move;
+  for (int i = 0; i < n; ++i) {
+    const int d = now[i] - base[i];
+    if (std::abs(d) > mag) {
+      mag = std::abs(d);
+      best = i;
+    }
+  }
+  if (best >= 0) {
+    move.found = true;
+    move.axis = best;
+    move.delta = now[best] - base[best];
+  }
+  return move;
+}
 
 enum class CaptureWant { Axis, Button, AxisOrButton, ButtonOrHat };
 

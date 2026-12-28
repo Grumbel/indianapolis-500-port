@@ -97,12 +97,12 @@ angle, throttle and brake itself.
 |---|---|
 | Left stick or wheel | steering. A wheel keeps a proportion of full lock and holds the center. A stick is finer around the center and allows less lock as speed rises. The menu can force either response. "Steering amount" scales it: 100% is full lock at full deflection. |
 | Triggers or pedals | throttle and brake, analog. On a gamepad the right trigger is throttle and the left is brake; "Gamepad triggers" swaps them. Two pedals are throttle then brake. Three are clutch, throttle, brake, and the clutch is ignored. A wheel with no pedals uses a separate pedal board. |
-| Right stick | look around, on a gamepad (see below) |
+| Right stick | look around, on a gamepad (see below). One layout uses it for the pedals instead |
 | A, B | full throttle, brake; select in menus |
 | Brake, pressed again at a standstill | reverse, until the throttle is used |
-| D-pad or hat, up / down | driving and in the pits: previous / next screen (F1–F10, and the pit crew in the pit box); joystick in menus |
-| D-pad or hat, left / right | lower / raise the value shown, hold to repeat |
-| Shoulder buttons | on a gamepad, full throttle (right) and full brake (left) while driving. On a joystick, previous / next item of the screen |
+| LB, RB (the shoulder buttons) | previous / next screen (F1–F10, and the pit crew in the pit box) |
+| D-pad or hat, up / down | raise / lower the value shown, hold to repeat |
+| D-pad or hat, left / right | previous / next item on that screen (Shift+Tab / Tab): the wheels, or the front and the rear |
 | X | hold the speed (key C); in menus Space |
 | Y | Return: in the pit box, carry out the change (fuel, tires) |
 | Back | Escape: the game's menu |
@@ -110,13 +110,21 @@ angle, throttle and brake itself.
 
 The d-pad and the hat are a 4-way gate: a diagonal does nothing.
 
+"Layout" under Controls is one of three:
+
+- **default** — the table above. "Gamepad triggers" swaps which trigger is the throttle.
+- **gas and brake on the right stick** — up is gas and down is brake, both analog. Looking around stays on the default layout.
+- **custom** — "Customize" learns each axis and each button: choose a row and move that control. The assignment is kept. Start still opens this menu.
+
+In the port's menu the d-pad and the left stick move, A selects and B goes back, on every layout. A plain joystick's buttons follow the layout. Its axes stay under "Joystick mapping".
+
 A wheel is preferred when a wheel and a gamepad are both plugged in. "Joystick
 mapping" under Controls assigns a plain joystick: choose a row and move that
 control. The assignment is kept for that device. With no assignment, the first
 axis steers, and the hat and face buttons match a gamepad. Menus listen to the
 hat and the buttons.
 
-The right stick can work in three ways ("Right stick: look around" under "Controls"):
+The right stick can work in three ways ("Right stick: look around" under "Controls"), when the layout leaves it free to look:
 
 - **turn, click: ahead** (at first): turns the head, which stays there when the stick is released. A
   click on the stick looks ahead again.

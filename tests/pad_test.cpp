@@ -159,6 +159,64 @@ int main() {
   const pad::CaptureHit steer = pad::capture_pick(pad::CaptureWant::Axis, base_axis, now_axis, 2, base_btn, now_btn, 2, base_hat, now_hat, 1);
   check(steer.found && steer.control.source == pad::Source::Axis && steer.control.rest == 0, "steering keeps the axis");
 
+  check(near(pad::stick_half(0, true), 0) && near(pad::stick_half(-3500, true), 0), "stick half rests");
+  check(near(pad::stick_half(-32000, true), 1) && near(pad::stick_half(-32000, false), 0), "up is the negative half");
+  check(near(pad::stick_half(32000, false), 1) && near(pad::stick_half(17750, false), 0.5f), "down is the positive half");
+  check(near(pad::axis_pedal(32000, pad::AxisRead::Trigger), 1), "a trigger pedal reaches full");
+  check(pad::read_for_move(pad::AXIS_RT, 9000) == pad::AxisRead::Trigger, "a trigger is the whole axis");
+  check(pad::read_for_move(pad::AXIS_RIGHTY, -9000) == pad::AxisRead::StickUp, "stick up");
+  check(pad::read_for_move(pad::AXIS_RIGHTY, 9000) == pad::AxisRead::StickDown, "stick down");
+
+  const pad::Layout def = pad::default_layout(true);
+  check(def.steer.axis == pad::AXIS_LEFTX && def.throttle.axis == pad::AXIS_RT && def.brake.axis == pad::AXIS_LT,
+        "default pedals are the triggers, right one first");
+  check(def.look_x.axis == pad::AXIS_RIGHTX && def.look_y.axis == pad::AXIS_RIGHTY, "default look is the right stick");
+  check(def.button[pad::BTN_LEFT_SHOULDER] == pad::Act::PrevScreen && def.button[pad::BTN_RIGHT_SHOULDER] == pad::Act::NextScreen,
+        "shoulders change the screen");
+  check(def.button[pad::BTN_DPAD_UP] == pad::Act::Raise && def.button[pad::BTN_DPAD_DOWN] == pad::Act::Lower, "up and down adjust");
+  check(def.button[pad::BTN_DPAD_LEFT] == pad::Act::PrevItem && def.button[pad::BTN_DPAD_RIGHT] == pad::Act::NextItem,
+        "left and right change the item");
+  check(def.button[pad::BTN_SOUTH] == pad::Act::FullThrottle && def.button[pad::BTN_RIGHT_STICK] == pad::Act::LookClick,
+        "A is full throttle and the stick click looks ahead");
+  const pad::Layout swapped = pad::default_layout(false);
+  check(swapped.throttle.axis == pad::AXIS_LT && swapped.brake.axis == pad::AXIS_RT, "the trigger swap");
+
+  const pad::Layout stick = pad::stick_pedal_layout();
+  check(stick.throttle.axis == pad::AXIS_RIGHTY && stick.throttle.read == pad::AxisRead::StickUp, "gas is stick up");
+  check(stick.brake.axis == pad::AXIS_RIGHTY && stick.brake.read == pad::AxisRead::StickDown, "brake is stick down");
+  check(stick.look_x.axis < 0 && stick.look_y.axis < 0 && stick.steer.axis == pad::AXIS_LEFTX, "that stick is not also look");
+  check(stick.button[pad::BTN_LEFT_SHOULDER] == pad::Act::PrevScreen, "the stick layout keeps the shoulders");
+  check(!pad::axis_conflicts(stick.throttle, stick.brake), "the two halves of one stick do not clash");
+  check(pad::axis_conflicts(def.look_y, stick.throttle), "a whole stick clashes with one half");
+
+  pad::Layout edited = def;
+  pad::assign_axis(edited, pad::BIND_THROTTLE, {pad::AXIS_RIGHTY, pad::AxisRead::StickUp, 0});
+  check(edited.look_y.axis < 0 && edited.throttle.read == pad::AxisRead::StickUp, "gas on the look stick clears look");
+  pad::assign_axis(edited, pad::BIND_BRAKE, {pad::AXIS_RIGHTY, pad::AxisRead::StickDown, 0});
+  check(edited.throttle.read == pad::AxisRead::StickUp && edited.brake.read == pad::AxisRead::StickDown,
+        "brake down keeps gas up");
+  pad::assign_axis(edited, pad::BIND_STEER, {pad::AXIS_RIGHTX, pad::AxisRead::StickUp, 0});
+  check(edited.steer.read == pad::AxisRead::Stick && edited.look_x.axis < 0, "steering takes the whole axis");
+  pad::assign_act(edited, pad::BTN_LEFT_SHOULDER, pad::Act::FullThrottle);
+  check(edited.button[pad::BTN_SOUTH] == pad::Act::None && edited.button[pad::BTN_LEFT_SHOULDER] == pad::Act::FullThrottle,
+        "an action moves to the new button");
+  pad::assign_act(edited, pad::BTN_START, pad::Act::GameMenu);
+  check(edited.button[pad::BTN_BACK] == pad::Act::GameMenu && edited.button[pad::BTN_START] == pad::Act::None,
+        "Start is not reassigned");
+  check(pad::button_for_act(edited, pad::Act::FullThrottle) == pad::BTN_LEFT_SHOULDER, "the button for an action");
+
+  pad::Layout lay_round;
+  check(pad::parse_layout(pad::format_layout(stick), lay_round), "a layout survives the settings line");
+  check(lay_round.throttle.axis == stick.throttle.axis && lay_round.throttle.read == stick.throttle.read &&
+            lay_round.brake.read == pad::AxisRead::StickDown && lay_round.button[pad::BTN_DPAD_LEFT] == pad::Act::PrevItem,
+        "the stick layout comes back");
+  check(!pad::parse_layout("nope", lay_round) && !pad::layout_blank(def) && pad::layout_blank(pad::Layout{}),
+        "a bad line is refused and an empty layout is blank");
+  check(pad::layout_for(int(pad::LayoutKind::StickPedals), true, def).brake.read == pad::AxisRead::StickDown,
+        "the stick kind ignores a saved custom layout");
+  check(pad::layout_for(int(pad::LayoutKind::Default), false, stick).throttle.axis == pad::AXIS_LT,
+        "the default kind follows the trigger swap");
+
   if (!failures) printf("ok\n");
   return failures != 0;
 }

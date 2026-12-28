@@ -25,7 +25,9 @@ struct Settings {
   int fov = 90;         // degrees across the 4:3 picture, outside a headset
   int cockpit = 0;      // in the window: 0 = the original's picture, 1 = 3D
   int cpu_speed = 8;
-  int swap_triggers = 1;  // gamepad: 0 left trigger throttle, 1 right trigger throttle
+  int swap_triggers = 1;  // default layout: 0 left trigger throttle, 1 right trigger throttle
+  int pad_layout = 0;     // pad::LayoutKind: default, gas and brake on the right stick, custom
+  pad::Layout pad_binds;  // the custom layout; the other two are built in
   int steering = 100;     // percent of full lock
   int steer_response = 0; // 0 = wheel linear and stick curved, 1 = linear, 2 = finer at the center
   int look = 1;           // right stick: 0 = unused, 1 = turns the head, 2 = points where to look
@@ -70,6 +72,7 @@ struct Settings {
     f("cockpit", cockpit, 0, 1);
     f("cpu_speed", cpu_speed, 1, 16);
     f("swap_triggers", swap_triggers, 0, 1);
+    f("pad_layout", pad_layout, 0, 2);
     f("steering", steering, 40, 200);
     f("steer_response", steer_response, 0, 2);
     f("look", look, 0, 2);
@@ -84,6 +87,8 @@ struct Settings {
   void load(const std::filesystem::path& path) {
     std::ifstream in(path);
     joymaps.clear();
+    pad_binds = {};
+    bool had_binds = false;
     for (std::string line; std::getline(in, line);) {
       if (!line.empty() && line.back() == '\r') line.pop_back();
       const size_t eq = line.find('=');
@@ -97,16 +102,30 @@ struct Settings {
         }
         continue;
       }
+      if (line.compare(0, eq, "pad_binds") == 0) {
+        pad::Layout lay;
+        if (pad::parse_layout(line.substr(eq + 1), lay)) {
+          pad_binds = lay;
+          had_binds = true;
+        }
+        continue;
+      }
       each([&](const char* key, int& value, int least, int most) {
         if (line.compare(0, eq, key) == 0) value = std::clamp(std::atoi(line.c_str() + eq + 1), least, most);
       });
     }
+    // A custom layout with no saved row starts as the default, so the page
+    // has something to edit.
+    if (pad_layout == int(pad::LayoutKind::Custom) && !had_binds)
+      pad_binds = pad::default_layout(swap_triggers != 0);
   }
   bool save(const std::filesystem::path& path) {
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     std::ofstream out(path);
     each([&](const char* key, int& value, int, int) { out << key << "=" << value << "\n"; });
+    if (pad_layout == int(pad::LayoutKind::Custom) || !pad::layout_blank(pad_binds))
+      out << "pad_binds=" << pad::format_layout(pad_binds) << "\n";
     for (const auto& entry : joymaps)
       out << "joymap=" << pad::format_joymap(entry.first, entry.second) << "\n";
     return bool(out.flush());

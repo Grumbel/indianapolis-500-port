@@ -22,17 +22,19 @@ disk into `/roms/ports/indy89/`.
 | Button | Action |
 |---|---|
 | Left stick | steering; in menus, the joystick |
-| Right / left trigger | throttle / brake |
+| Right / left trigger | throttle / brake, on the default layout |
 | A, B | full throttle, brake; select in menus |
-| D-pad up / down | previous / next screen; joystick in menus |
-| D-pad left / right | lower / raise the value shown |
-| Right / left shoulder | full throttle / full brake while driving |
+| LB, RB | previous / next screen (F1–F10) |
+| D-pad up / down | raise / lower the value shown; in menus, the joystick |
+| D-pad left / right | previous / next item (the wheels, or the front and the rear) |
 | X | hold the speed; in menus, Space |
 | Y | confirm in the pit box |
 | Back | the game's menu |
-| Start | the port's menu (savestates, graphics) |
-| Right stick | look around |
+| Start | the port's menu (savestates, graphics, controls) |
+| Right stick | look around, or gas (up) and brake (down) when that layout is chosen |
 | Select+Start | quit |
+
+The port's menu, under Controls, switches the default, gas and brake on the right stick, and a custom layout. Customize learns an axis or a button by moving it.
 
 Saves and the copied disk stay in `indy89/conf/`.
 

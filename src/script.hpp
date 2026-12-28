@@ -12,7 +12,7 @@
 //   pad <steer -1..1> <throttle 0..1> <brake 0..1> (kept until changed;
 //     curved and speed-limited, or linear with "set steer_response 1")
 //   look <x> <y> (right stick, -1..1: right, down; kept until changed)
-//   button <SDL gamepad button name> [down|up|tap]
+//   button <SDL gamepad button name> [down|up|tap] (what it does follows the Controls layout)
 //   menu toggle|<key name> (the port's menu; headless, the game goes on)
 //   set <setting> <number> (as in the settings file)
 //   ram <file>   profile <file> (first use starts it, the second writes it)
