@@ -55,7 +55,6 @@
             platforms = pkgs.lib.platforms.linux;
           };
         };
-      in {
         packages = {
           default = indy89;
           inherit indy89;
@@ -74,10 +73,18 @@
           release-r36s = site.packages.release-r36s;
           release-wasm = site.packages.release-wasm;
         };
+        indy89Packages = pkgs.lib.filterAttrs (name: _: pkgs.lib.hasPrefix "indy89" name) packages;
+      in {
+        inherit packages;
         apps = site.apps // {
           indy89-wasm = wasm.serveApp;
         };
-        checks.build = indy89;
+        # `nix flake check` builds every package named indy89*. A new one
+        # is included without a hand-written list.
+        checks = {
+          build = indy89;
+          indy89-packages = pkgs.linkFarm "indy89-packages" indy89Packages;
+        };
         devShells.default = pkgs.mkShell {
           inputsFrom = [ indy89 ];
           shellHook = ''
