@@ -2,13 +2,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Boot, scheduling, interrupts, the bus and the register file.
+#if defined(_WIN32)
+// clock_gettime is declared by winpthreads. This port links mcfgthread, and
+// -std=c++20 does not include that header. libstdc++ defines NOMINMAX itself
+// once a C++ header is included, so this has to come first.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 #include "amiga/machine.hpp"
 
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#if !defined(_WIN32)
 #include <ctime>
+#endif
 
 namespace amiga {
 
@@ -24,9 +34,21 @@ constexpr int EXEC_VECTORS = 105;
 constexpr uint16_t EXEC_TRAP = 0xA000;
 
 uint64_t mono_ns() {
+#if defined(_WIN32)
+  static const uint64_t freq = [] {
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    return uint64_t(f.QuadPart);
+  }();
+  LARGE_INTEGER now;
+  QueryPerformanceCounter(&now);
+  const uint64_t ticks = uint64_t(now.QuadPart);
+  return ticks / freq * 1000000000ull + ticks % freq * 1000000000ull / freq;
+#else
   timespec ts{};
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
+#endif
 }
 }  // namespace
 

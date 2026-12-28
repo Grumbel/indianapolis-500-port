@@ -6,6 +6,11 @@
 // Before every include. keymap.hpp includes SDL3/SDL.h, and SDL otherwise
 // renames main() to SDL_main. On Windows that makes the startup call WinMain.
 #define SDL_MAIN_HANDLED
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 #include "amiga/machine.hpp"
 #include "game/controls.hpp"
@@ -38,7 +43,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if !defined(_WIN32)
 #include <ctime>
+#endif
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -77,9 +84,22 @@ constexpr int AUDIO_RATE = 48000;
 constexpr const char* TITLE = "Indianapolis 500: Spec-89";
 
 uint64_t mono_ns() {
+#if defined(_WIN32)
+  // Same clock as amiga::Machine: QueryPerformanceCounter, not clock_gettime.
+  static const uint64_t freq = [] {
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    return uint64_t(f.QuadPart);
+  }();
+  LARGE_INTEGER now;
+  QueryPerformanceCounter(&now);
+  const uint64_t ticks = uint64_t(now.QuadPart);
+  return ticks / freq * 1000000000ull + ticks % freq * 1000000000ull / freq;
+#else
   timespec ts{};
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
+#endif
 }
 
 // Emulated frame bundled with the scene timeline so the render thread can
@@ -1977,7 +1997,7 @@ private:
     // The browser's frame callback is the wait. Sleeping here would need
     // Asyncify and would instrument the whole interpreter.
     return;
-#endif
+#else
     if (threaded_) {
       now = SDL_GetPerformanceCounter();
       const double wait = double(Sint64(next_frame_ - now)) / freq;
@@ -1988,6 +2008,7 @@ private:
       }
       return;
     }
+#endif
     if (vr_ && vr_pace(length)) return;
     const int pictures = gl_ && settings_.smooth && settings_.new_view && !timeline_.empty() ? pictures_per_frame() : 1;
     const Uint64 due = next_frame_;
@@ -2497,8 +2518,8 @@ private:
   void tap_prev_item() {
     const bool shift_held = held_[SDL_SCANCODE_LSHIFT] || held_[SDL_SCANCODE_RSHIFT];
     const uint8_t shift = uint8_t(amiga_rawkey(SDL_SCANCODE_LSHIFT));
-    const uint8_t tab = uint8_t(amiga_rawkey(SDL_SCANCODE_TAB));
 #ifndef __EMSCRIPTEN__
+    const uint8_t tab = uint8_t(amiga_rawkey(SDL_SCANCODE_TAB));
     if (threaded_ && !emu_was_paused_) {
       push_emu_cmd({EmuCmd::Kind::TapPrevItem, shift_held ? 1 : 0, shift, tab});
       return;
@@ -2858,11 +2879,11 @@ private:
   std::atomic<bool> skipping_{false};
   bool threaded_ = false;
   bool menu_dirty_ = true;
-  bool emu_was_paused_ = false;
   uint64_t stat_start_ = 0, stat_scene_ = 0, stat_publish_ = 0, stat_draw_ = 0, stat_swap_ = 0, stat_soft_ = 0, stat_pace_ = 0;
   uint64_t stat_render_frames_ = 0;
   bool stat_size_ = false;
 #ifndef __EMSCRIPTEN__
+  bool emu_was_paused_ = false;
   FrameMailbox mailbox_;
   std::thread emu_thread_;
   std::mutex emu_mutex_;
