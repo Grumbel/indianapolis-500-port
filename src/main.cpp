@@ -262,13 +262,13 @@ public:
       return false;
     }
     checksum_ = uint32_t(crc32(0, image.data(), uInt(image.size())));
-    const fs::path dir = opt.save_dir.empty() ? user_dir("XDG_DATA_HOME", ".local/share") : fs::path(opt.save_dir);
-    if (dir.empty()) return true;
+    dir_ = opt.save_dir.empty() ? user_dir("XDG_DATA_HOME", ".local/share") : fs::path(opt.save_dir);
+    if (dir_.empty()) return true;
     char name[32];
     snprintf(name, sizeof name, "disk-%08x", checksum_);
-    states_ = dir / "states" / name;
+    states_ = dir_ / "states" / name;
     if (!opt.save) return true;
-    path_ = dir / (std::string(name) + ".adf");
+    path_ = dir_ / (std::string(name) + ".adf");
     if (!fs::exists(path_)) return true;
     std::vector<uint8_t> saved = amiga::load_disk_image(path_.string(), error);
     if (saved.empty()) {
@@ -276,6 +276,7 @@ public:
       return false;
     }
     image = std::move(saved);
+    loaded_save_ = true;
     return true;
   }
 
@@ -297,11 +298,16 @@ public:
   }
 
   uint32_t checksum() const { return checksum_; }
+  const fs::path& dir() const { return dir_; }
+  const fs::path& save_path() const { return path_; }
+  const fs::path& states_dir() const { return states_; }
+  bool loaded_save() const { return loaded_save_; }
   fs::path state(int slot) const { return states_.empty() ? states_ : states_ / ("slot-" + std::to_string(slot) + ".state"); }
 
 private:
-  fs::path path_, states_;
+  fs::path dir_, path_, states_;
   uint32_t checksum_ = 0;  // of the original disk
+  bool loaded_save_ = false;
   uint64_t seen_ = 0, saved_ = 0;
   int idle_ = 0;
 };
@@ -348,16 +354,26 @@ public:
     use_gl_ = opt_.opengl < 0 ? !opt_.headless : opt_.opengl != 0;
     if (!opt_.headless) {
       const fs::path dir = user_dir("XDG_CONFIG_HOME", ".config");
-      if (!dir.empty()) settings_.load(settings_path_ = dir / "settings.conf");
+      if (!dir.empty()) {
+        settings_path_ = dir / "settings.conf";
+        std::error_code ec;
+        settings_loaded_ = fs::is_regular_file(settings_path_, ec);
+        settings_.load(settings_path_);
+      }
     }
     if (opt_.cpu_speed) settings_.cpu_speed = opt_.cpu_speed;
     else if (opt_.headless) settings_.cpu_speed = 1;
     apply_settings();
     if (opt_.headless) {
-      if (!use_gl_) return true;
+      if (!use_gl_) {
+        print_startup_info();
+        return true;
+      }
       SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");  // SDL_VIDEODRIVER overrides this
       if (!SDL_Init(SDL_INIT_VIDEO)) return sdl_error("SDL_Init");
-      return open_gl_window(SDL_WINDOW_HIDDEN);
+      if (!open_gl_window(SDL_WINDOW_HIDDEN)) return false;
+      print_startup_info();
+      return true;
     }
     // With a headset the window often does not have the focus.
     if (opt_.vr) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -381,8 +397,6 @@ public:
         fprintf(stderr, "indy89: --vr: %s\n", error.c_str());
         return false;
       }
-      printf("indy89: headset: %s\n", vr_->description().c_str());
-      fflush(stdout);
     }
     SDL_AudioSpec want{};
     want.freq = AUDIO_RATE;
@@ -393,6 +407,7 @@ public:
     audio_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, nullptr, nullptr);
     if (audio_) SDL_ResumeAudioStreamDevice(audio_);
     else fprintf(stderr, "indy89: no sound: %s\n", SDL_GetError());
+    print_startup_info();
     next_frame_ = SDL_GetPerformanceCounter();
     return true;
   }
@@ -835,6 +850,69 @@ private:
   void finish() {
     if (opt_.stats) print_stats();
     store_.update(m_.floppy, true);
+  }
+
+  void print_startup_info() const {
+    printf("%s %s\n", TITLE, INDY89_VERSION);
+    printf("  disk:        %s (crc32 %08x)\n", opt_.disk.c_str(), store_.checksum());
+    if (!opt_.save)
+      printf("  save disk:   disabled (--no-save)\n");
+    else if (store_.save_path().empty())
+      printf("  save disk:   disabled (no save directory)\n");
+    else
+      printf("  save disk:   %s (%s)\n", store_.save_path().string().c_str(),
+             store_.loaded_save() ? "loaded" : "new, written on change");
+    if (store_.dir().empty())
+      printf("  save dir:    none (no home directory)\n");
+    else
+      printf("  save dir:    %s%s\n", store_.dir().string().c_str(),
+             opt_.save_dir.empty() ? "" : " (--save-dir)");
+    if (store_.states_dir().empty())
+      printf("  savestates:  none (no home directory)\n");
+    else
+      printf("  savestates:  %s\n", store_.states_dir().string().c_str());
+    if (opt_.headless)
+      printf("  config:      disabled (headless)\n");
+    else if (settings_path_.empty())
+      printf("  config:      none (no home directory)\n");
+    else
+      printf("  config:      %s (%s)\n", settings_path_.string().c_str(),
+             settings_loaded_ ? "loaded" : "defaults");
+    printf("  system:      %s (%.2f Hz), cpu %dx, disk %dx\n",
+           opt_.machine.video == amiga::Video::PAL ? "PAL" : "NTSC", m_.frames_per_second(),
+           settings_.cpu_speed, opt_.machine.disk_speed);
+    if (gl_) {
+#ifdef INDY89_GLES
+      const char* gl_api = "OpenGL ES 3.0";
+#else
+      const char* gl_api = "OpenGL 3.3";
+#endif
+      if (opt_.msaa > 1)
+        printf("  renderer:    %s%s, MSAA %dx\n", gl_api, opt_.headless ? " (offscreen)" : "", opt_.msaa);
+      else
+        printf("  renderer:    %s%s, no MSAA\n", gl_api, opt_.headless ? " (offscreen)" : "");
+    } else {
+      printf("  renderer:    %s\n", opt_.headless ? "none (headless)" : "software (original picture)");
+    }
+    if (vr_) printf("  headset:     %s (OpenXR)\n", vr_->description().c_str());
+    if (opt_.headless)
+      printf("  audio:       disabled (headless)\n");
+    else if (audio_)
+      printf("  audio:       %d Hz stereo\n", AUDIO_RATE);
+    else
+      printf("  audio:       none\n");
+    if (opt_.skip_intro || settings_.skip_intro)
+      printf("  skip intro:  on (%s)\n", opt_.skip_intro ? "--skip-intro" : "config");
+    if (!opt_.script.empty()) printf("  script:      %s\n", opt_.script.c_str());
+    if (!opt_.wav.empty()) printf("  wav:         %s\n", opt_.wav.c_str());
+    if (opt_.frames >= 0) printf("  frames:      %ld\n", opt_.frames);
+    if (!opt_.headless) {
+      printf("  controls:    F12 menu, F11/Alt+Return fullscreen");
+      if (gl_) printf(", Alt+G original/OpenGL");
+      if (vr_) printf(", Ctrl+R recenter VR");
+      printf("\n");
+    }
+    fflush(stdout);
   }
 
   void print_stats() const {
@@ -2763,6 +2841,7 @@ private:
   Head head_;
   Settings settings_;
   fs::path settings_path_;
+  bool settings_loaded_ = false;
   Menu menu_;
   std::vector<StateHeader> slots_;
   int last_slot_ = 1, overwrite_ = 0;
