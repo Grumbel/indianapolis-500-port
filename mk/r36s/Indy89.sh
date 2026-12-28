@@ -22,17 +22,9 @@ GAMEDIR="/$directory/ports/indy89"
 cd "$GAMEDIR" || exit 1
 > "$GAMEDIR/log.txt" && exec > >(tee "$GAMEDIR/log.txt") 2>&1
 
-# The game disk is not part of the port. An ADF or a ZIP with one inside.
-shopt -s nullglob
-disk=""
-for f in "$GAMEDIR"/*.adf "$GAMEDIR"/*.ADF "$GAMEDIR"/*.zip "$GAMEDIR"/*.ZIP; do
-  disk="$f"
-  break
-done
-if [ -z "$disk" ]; then
-  echo "Put the game disk (an ADF, or a ZIP with one inside) into $GAMEDIR and start again."
-  exit 1
-fi
+# The game disk is not part of the port. With no file on the command line,
+# indy89 uses an ADF image or a ZIP file in this folder, and shows where to
+# put one when the folder has neither.
 
 mkdir -p "$GAMEDIR/conf"
 export XDG_CONFIG_HOME="$GAMEDIR/conf"
@@ -52,5 +44,5 @@ fi
 $GPTOKEYB "indy89" &
 pm_platform_helper "$GAMEDIR/indy89"
 export LD_LIBRARY_PATH="$GAMEDIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-./indy89 --fullscreen --msaa 4 --save-dir "$GAMEDIR/conf" "$disk"
+./indy89 --fullscreen --msaa 4 --save-dir "$GAMEDIR/conf"
 pm_finish

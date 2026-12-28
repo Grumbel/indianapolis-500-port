@@ -80,13 +80,10 @@ let
     Indianapolis 500: Spec-89 ${version}
     A port of the 1990 Amiga game. The original disk is not included.
 
-    From a command prompt, in this folder:
-
-      indy89.exe game.zip
-
-    game.zip is the original disk as an ADF image, or a ZIP file with one
-    inside. Dragging the file onto indy89.exe does the same. Arrow keys or
-    a gamepad drive. F12 opens the port menu, F11 switches to fullscreen.
+    Put an ADF image, or a ZIP file with one inside, in this folder and
+    start indy89.exe. A command prompt can pass that file instead, and
+    dragging it onto indy89.exe does the same. Arrow keys or a gamepad
+    drive. F12 opens the port menu, F11 switches to fullscreen.
 
     Changes to the disk and savestates are kept in
     %LOCALAPPDATA%\\indy89. Settings are kept in

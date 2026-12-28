@@ -115,11 +115,11 @@ footer {
 
 <details open>
   <summary>Windows</summary>
-  <p>Extract the ZIP and, from a command prompt in that folder, run <code>indy89.exe game.zip</code>. Dropping the disk file onto <code>indy89.exe</code> does the same. The 3D view is OpenGL 3.3. Arrow keys or a gamepad drive. F12 opens the port menu, F11 switches to full screen. Changes to the disk and savestates stay in <code>%LOCALAPPDATA%\indy89</code>.</p>
+  <p>Extract the ZIP and put an ADF image, or a ZIP file with one inside, in that folder, then start <code>indy89.exe</code>. Passing the file on the command line, or dropping it onto <code>indy89.exe</code>, does the same. The 3D view is OpenGL 3.3. Arrow keys or a gamepad drive. F12 opens the port menu, F11 switches to full screen. Changes to the disk and savestates stay in <code>%LOCALAPPDATA%\indy89</code>.</p>
 </details>
 <details>
   <summary>R36S, ArkOS and other PortMaster handhelds</summary>
-  <p>Put the zip in <code>ports/PortMaster/autoinstall/</code> and start PortMaster once, or unzip <code>Indy89.sh</code> and the <code>indy89/</code> folder into <code>/roms/ports/</code>. Then copy an ADF or a ZIP into <code>ports/indy89/</code>. The picture is OpenGL ES 3.0 on the 640×480 screen. Saves stay in <code>indy89/conf/</code>.</p>
+  <p>Put the zip in <code>ports/PortMaster/autoinstall/</code> and start PortMaster once, or unzip <code>Indy89.sh</code> and the <code>indy89/</code> folder into <code>/roms/ports/</code>. Then copy an ADF image, or a ZIP file with one inside, into <code>ports/indy89/</code>. The picture is OpenGL ES 3.0 on the 640×480 screen. Saves stay in <code>indy89/conf/</code>.</p>
 </details>
 <details>
   <summary>Browser</summary>
@@ -128,8 +128,8 @@ footer {
 <details>
   <summary>Linux</summary>
   <p>With Nix flakes:</p>
-  <pre>nix run github:indy89/indy89 -- 'Indianapolis 500 ….zip'</pre>
-  <p>Or build it with CMake, SDL3 and zlib. <code>--help</code> lists the options. A headset works here, with <code>--vr</code>, through OpenXR.</p>
+  <pre>nix run github:indy89/indy89</pre>
+  <p>Put an ADF image, or a ZIP file with one inside, in the current directory. Passing that file on the command line works as well. Or build it with CMake, SDL3 and zlib. <code>--help</code> lists the options. A headset works here, with <code>--vr</code>, through OpenXR.</p>
 </details>
 
 <h2>What you drive with</h2>

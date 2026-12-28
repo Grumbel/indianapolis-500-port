@@ -39,6 +39,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -198,9 +199,10 @@ struct Options {
 
 void usage(FILE* out) {
   fprintf(out,
-          "Usage: indy89 [options] DISK\n"
+          "Usage: indy89 [options] [DISK]\n"
           "\n"
           "DISK is the original game disk, an ADF image or a ZIP file with one inside.\n"
+          "With no DISK, indy89 uses an ADF or ZIP file in the current directory.\n"
           "\n"
           "  --pal              50 Hz PAL Amiga (default: 60 Hz NTSC)\n"
           "  --cpu-speed N      N times the speed of the Amiga 500's CPU (1-16); changes the\n"
@@ -2940,6 +2942,120 @@ private:
   std::vector<std::pair<uint64_t, uint8_t>> releases_;
 };
 
+std::string lower_ascii(std::string s) {
+  for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
+// ADF images and ZIP files in dir, not in subfolders. An ADF comes before a
+// ZIP, then the name, ignoring case.
+std::vector<fs::path> disks_in(const fs::path& dir) {
+  std::vector<fs::path> found;
+  std::error_code ec;
+  fs::directory_iterator it(dir, ec), end;
+  for (; !ec && it != end; it.increment(ec)) {
+    std::error_code fec;
+    if (!it->is_regular_file(fec) || fec) continue;
+    const std::string ext = lower_ascii(it->path().extension().string());
+    if (ext == ".adf" || ext == ".zip") found.push_back(it->path());
+  }
+  std::sort(found.begin(), found.end(), [](const fs::path& a, const fs::path& b) {
+    const std::string ea = lower_ascii(a.extension().string()), eb = lower_ascii(b.extension().string());
+    if (ea != eb) return ea < eb;
+    return lower_ascii(a.filename().string()) < lower_ascii(b.filename().string());
+  });
+  return found;
+}
+
+bool dismiss_notice(const SDL_Event& e) {
+  switch (e.type) {
+    case SDL_EVENT_QUIT: return true;
+    case SDL_EVENT_KEY_DOWN: return !e.key.repeat;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: return true;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: return true;
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN: return true;
+    case SDL_EVENT_JOYSTICK_HAT_MOTION: return e.jhat.value != SDL_HAT_CENTERED;
+    default: return false;
+  }
+}
+
+// The folder has no ADF or ZIP. Say so on stderr, and in the window unless
+// this is a headless run.
+int missing_disk(const Options& opt) {
+  std::error_code ec;
+  const fs::path dir = fs::current_path(ec);
+  const std::string where = (!ec && !dir.empty()) ? dir.string() : std::string();
+  const char* place = where.empty() ? "the folder you started the program from" : where.c_str();
+  fprintf(stderr,
+          "indy89: no game disk in this folder.\n"
+          "Put an ADF image, or a ZIP file with one inside, into\n"
+          "%s\n"
+          "and start again.\n",
+          place);
+  if (opt.headless) return 1;
+
+  SDL_SetMainReady();
+  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+    fprintf(stderr, "indy89: SDL_Init: %s\n", SDL_GetError());
+    return 1;
+  }
+  struct Window {
+    SDL_Window* win = nullptr;
+    SDL_Renderer* ren = nullptr;
+    SDL_Texture* tex = nullptr;
+    std::vector<SDL_Gamepad*> pads;
+    std::vector<SDL_Joystick*> joys;
+    ~Window() {
+      for (SDL_Gamepad* p : pads) SDL_CloseGamepad(p);
+      for (SDL_Joystick* j : joys) SDL_CloseJoystick(j);
+      if (tex) SDL_DestroyTexture(tex);
+      if (ren) SDL_DestroyRenderer(ren);
+      if (win) SDL_DestroyWindow(win);
+      SDL_Quit();
+    }
+  } w;
+  const SDL_WindowFlags flags = opt.fullscreen ? SDL_WINDOW_FULLSCREEN : SDL_WindowFlags(0);
+  w.win = SDL_CreateWindow(TITLE, 320 * opt.scale, 240 * opt.scale, flags);
+  if (!w.win) { fprintf(stderr, "indy89: SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+  w.ren = SDL_CreateRenderer(w.win, nullptr);
+  if (!w.ren) { fprintf(stderr, "indy89: SDL_CreateRenderer: %s\n", SDL_GetError()); return 1; }
+  SDL_SetRenderLogicalPresentation(w.ren, Menu::W, Menu::H, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+  w.tex = SDL_CreateTexture(w.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, Menu::W, Menu::H);
+  if (!w.tex) { fprintf(stderr, "indy89: SDL_CreateTexture: %s\n", SDL_GetError()); return 1; }
+
+  Menu menu;
+  const std::vector<NoticeText> lines = {
+      {"Put an ADF image, or a ZIP file with one inside, into this folder and start again.", 0xFFC8D2E2},
+      {},
+      {where.empty() ? std::string("the folder you started the program from") : where, 0xFFFFD45A},
+      {},
+      {"A key or a button closes this.", 0xFF8898B2},
+  };
+  const std::vector<uint32_t>& pixels = menu.draw_notice("No game disk", lines);
+  SDL_UpdateTexture(w.tex, nullptr, pixels.data(), Menu::W * 4);
+
+  auto present = [&]() {
+    SDL_SetRenderDrawColor(w.ren, 0x0D, 0x13, 0x1E, 255);
+    SDL_RenderClear(w.ren);
+    SDL_RenderTexture(w.ren, w.tex, nullptr, nullptr);
+    SDL_RenderPresent(w.ren);
+  };
+  present();
+  SDL_RaiseWindow(w.win);
+  SDL_Event e;
+  while (SDL_WaitEvent(&e)) {
+    if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
+      if (SDL_Gamepad* p = SDL_OpenGamepad(e.gdevice.which)) w.pads.push_back(p);
+    } else if (e.type == SDL_EVENT_JOYSTICK_ADDED) {
+      if (!SDL_IsGamepad(e.jdevice.which))
+        if (SDL_Joystick* j = SDL_OpenJoystick(e.jdevice.which)) w.joys.push_back(j);
+    } else if (e.type == SDL_EVENT_WINDOW_EXPOSED || e.type == SDL_EVENT_WINDOW_RESIZED) {
+      present();
+    } else if (dismiss_notice(e)) break;
+  }
+  return 1;
+}
+
 bool parse_args(int argc, char** argv, Options& opt) {
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -2982,7 +3098,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
     else if (opt.disk.empty()) opt.disk = a;
     else return false;
   }
-  return !opt.disk.empty();
+  return true;
 }
 
 }  // namespace
@@ -2992,6 +3108,16 @@ int main(int argc, char** argv) {
   if (!parse_args(argc, argv, opt)) {
     usage(stderr);
     return 2;
+  }
+  if (opt.disk.empty()) {
+    std::error_code ec;
+    const fs::path dir = fs::current_path(ec);
+    const std::vector<fs::path> found = (!ec && !dir.empty()) ? disks_in(dir) : std::vector<fs::path>{};
+    if (found.empty()) return missing_disk(opt);
+    if (found.size() > 1)
+      fprintf(stderr, "indy89: %zu ADF or ZIP files in this folder; using %s\n",
+              found.size(), found.front().string().c_str());
+    opt.disk = found.front().string();
   }
   DiskStore store;
   std::vector<uint8_t> image;

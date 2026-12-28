@@ -23,12 +23,15 @@ part of this repository and must not be committed. Dumps known to work:
 
 ## Build and run
 
-    nix run . -- 'Indianapolis 500 ….zip'
+    nix run .
 
 or, with CMake, SDL3 and zlib installed (`nix develop` provides them):
 
     cmake -B build && cmake --build build
-    ./build/indy89 'Indianapolis 500 ….zip'
+    ./build/indy89
+
+Put an ADF image, or a ZIP file with one inside, in the current directory.
+Passing that file on the command line works as well.
 
 `--help` lists the options. `--version` prints the version from the `VERSION`
 file. A Nix build of a `-dev` version appends `.<commit count>+g<short hash>`
@@ -169,6 +172,7 @@ failure leaves the previous file for that system in place.
     nix build .#site                         # the whole website, from this tree
 
 The original disk is not in any of these. The web page asks for it and keeps
-it in the browser. On the R36S, put an ADF or a ZIP into `ports/indy89/`
-before starting the port. Windows: `indy89.exe game.zip` from a command
-prompt, or drop the file on the program.
+it in the browser. On the R36S, put an ADF image, or a ZIP file with one
+inside, into `ports/indy89/` before starting the port. Windows: put that file
+in the same folder as `indy89.exe` and start it. A command prompt can pass
+the file, and dropping it on the program does the same.

@@ -8,8 +8,9 @@ Port of the 1990 Amiga game. The original code runs on an emulated Amiga; the
 ArkOS-era (Ubuntu 19.10) userland. SDL3 comes in `libs/` because ArkOS does
 not ship it. The picture fills the 640x480 screen.
 
-The game disk is not included. Put an ADF image, or the ZIP it came in, into
-the `indy89/` folder next to the program.
+The game disk is not included. Put an ADF image, or a ZIP file with one
+inside, into the `indy89/` folder next to the program. If that folder has
+neither, the program says so on the screen.
 
 ## Install
 
