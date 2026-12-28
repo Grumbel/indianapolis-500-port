@@ -30,7 +30,10 @@ or, with CMake, SDL3 and zlib installed (`nix develop` provides them):
     cmake -B build && cmake --build build
     ./build/indy500 'Indianapolis 500 ….zip'
 
-`--help` lists the options. `--skip-intro` goes straight to the game's menu (on
+`--help` lists the options. `--version` prints the version from the `VERSION`
+file. A Nix build of a `-dev` version appends `.<commit count>+g<short hash>`
+(`0.1.0-dev.1615+gf1fb306`); a release build uses the file as it is.
+`--skip-intro` goes straight to the game's menu (on
 dumps that take any answer to the question at the start); `--disk-speed 10`
 shortens loading. The processor
 runs at 8 times the speed of an Amiga 500 unless changed in the menu or with
@@ -137,10 +140,16 @@ The 3D view on Windows is OpenGL 3.3, as on Linux. The web page and the R36S
 use OpenGL ES 3.0 (WebGL 2 on the web). ES 2.0 cannot run these shaders: they
 need texture arrays, integer attributes and `texelFetch`.
 
-    nix build .#indy500-win64-zip          # indy500-0.1.0-win64.zip
-    nix build .#indy500-wasm               # index.html, indy500.js, indy500.wasm
-    nix run .#indy500-wasm                 # serve that page on port 8766
+Builds are published at <https://indy89.github.io/>. The page sources are
+`website/`; the deploy repository only publishes what CI uploaded. Each of
+Windows, the R36S and the browser build is published on its own, so one
+failure leaves the previous file for that system in place.
+
+    nix build .#indy500-win64-zip            # indy500-<version>-win64.zip
+    nix build .#indy500-wasm                 # index.html, indy500.js, indy500.wasm
+    nix run .#indy500-wasm                   # serve that page on port 8766
     nix build .#indy500-r36s-portmaster-zip  # PortMaster zip for the R36S
+    nix build .#site                         # the whole website, from this tree
 
 The original disk is not in any of these. The web page asks for it and keeps
 it in the browser. On the R36S, put an ADF or a ZIP into `ports/indy500/`

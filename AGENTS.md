@@ -10,7 +10,14 @@ Interceptor port, whose 68000 core and blitter logic are used here.
   registers, keyboard, disk DMA, boot stub; `display.cpp`, `blitter.cpp`,
   `paula.cpp`, `cia.*`, `floppy.*` – the chips.
 - `src/amiga/savestate.cpp` – savestates. New machine state must be added there
-  (and `VERSION` increased). `src/slots.hpp` is the file format.
+  (and the savestate format `VERSION` in that file increased). `src/slots.hpp`
+  is the file format.
+- `VERSION` – the port's version (`0.1.0-dev` on master). Nix appends
+  `.<revCount>+g<rev>` for a `-dev` build and passes `-DPROJECT_VERSION_FULL`.
+  Not the savestate format number.
+- `website/`, `nix/site.nix` – the page at https://indy89.github.io/. CI
+  publishes Windows, the R36S and WebAssembly separately;
+  `indy89/indy89.github.io` only deploys.
 - `src/main.cpp` – SDL3 front end, options, scripted input, disk copy saving;
   `src/menu.hpp`, `src/settings.hpp` – the port's menu and its settings.
 - `src/look.hpp` – the driver's head, turned by the right stick.

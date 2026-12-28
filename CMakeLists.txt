@@ -2,7 +2,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 cmake_minimum_required(VERSION 3.16)
-project(indianapolis500 VERSION 0.1.0 LANGUAGES CXX)
+
+# Source of truth: top-level VERSION (e.g. "0.1.0-dev"), or
+# -DPROJECT_VERSION_FULL=... from packaging (Nix appends .<revCount>+g<rev>
+# on a -dev version). project() only accepts a numeric version.
+if(NOT DEFINED PROJECT_VERSION_FULL)
+  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PROJECT_VERSION_FULL LIMIT_COUNT 1)
+endif()
+string(STRIP "${PROJECT_VERSION_FULL}" PROJECT_VERSION_FULL)
+string(REGEX MATCH "^[0-9]+(\\.[0-9]+)*" _project_version_cmake "${PROJECT_VERSION_FULL}")
+if(NOT _project_version_cmake)
+  message(FATAL_ERROR "VERSION must start with a numeric version, got '${PROJECT_VERSION_FULL}'")
+endif()
+
+project(indianapolis500 VERSION ${_project_version_cmake} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -82,7 +95,9 @@ target_compile_options(game PRIVATE -Wall -Wextra)
 add_executable(indy500 src/main.cpp src/gl/renderer.cpp src/gl/vr.cpp)
 target_include_directories(indy500 PRIVATE ${SDL3_INCLUDE_DIRS})
 target_compile_options(indy500 PRIVATE -Wall -Wextra)
+target_compile_definitions(indy500 PRIVATE INDY500_VERSION="${PROJECT_VERSION_FULL}")
 target_link_libraries(indy500 PRIVATE game ${SDL3_LIBRARIES})
+message(STATUS "indy500 ${PROJECT_VERSION_FULL}")
 if(INDY500_GLES)
   target_compile_definitions(indy500 PRIVATE INDY500_GLES=1)
   message(STATUS "OpenGL ES 3.0")
@@ -134,6 +149,10 @@ else()
 endif()
 
 if(BUILD_TESTING)
+  add_test(NAME version
+    COMMAND ${CMAKE_COMMAND} -DCMD=$<TARGET_FILE:indy500> -DEXPECTED=${PROJECT_VERSION_FULL}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_version.cmake)
+
   # 68000 conformance: build/cpu_sst <suite>/v1/*.json.bin
   add_executable(cpu_sst tests/cpu_sst.cpp)
   target_link_libraries(cpu_sst PRIVATE amiga)

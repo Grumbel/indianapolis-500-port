@@ -73,6 +73,7 @@ let
       ${setupEmCache "indy500"}
       emcmake cmake -S . -B build \
         -DCMAKE_BUILD_TYPE=Release \
+        -DPROJECT_VERSION_FULL='${version}' \
         -DCMAKE_INSTALL_PREFIX=$out \
         -DSDL3_ROOT=${sdl3Wasm} \
         -DZLIB_ROOT=${sdl3Wasm} \

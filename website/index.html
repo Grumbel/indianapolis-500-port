@@ -1,0 +1,143 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com> -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Indianapolis 500: The Simulation</title>
+<meta name="description" content="A port of the 1990 Amiga game Indianapolis 500: The Simulation. Play it in the browser, on Windows, or on an R36S. The original disk is not included.">
+<style>
+:root {
+  --paper: #12110e;
+  --ink: #ebe6da;
+  --muted: #a39b8c;
+  --rule: #3a342c;
+  --accent: #e2b33a;
+  --wash: #1c1a16;
+  --link: #f0d48a;
+  --grass: #1e3a28;
+}
+* { box-sizing: border-box; }
+html { font-size: 18px; }
+body {
+  margin: 0;
+  background:
+    linear-gradient(180deg, var(--grass) 0 8px, transparent 8px),
+    var(--paper);
+  color: var(--ink);
+  font-family: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  line-height: 1.55;
+}
+a { color: var(--link); text-underline-offset: .15em; }
+a:hover { color: var(--accent); }
+.page { max-width: 42rem; margin: 0 auto; padding: 0 1.2rem 4rem; }
+header {
+  display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  padding: 1.4rem 0 .8rem;
+  border-bottom: 1px solid var(--rule);
+  letter-spacing: .12em; text-transform: uppercase;
+  font-size: .75rem; color: var(--muted);
+}
+header a { color: inherit; text-decoration: none; }
+header a:hover { color: var(--accent); }
+header nav { display: flex; gap: 1.1rem; }
+h1 {
+  font-size: 2.6rem; line-height: 1.05; letter-spacing: -.02em;
+  margin: 2.2rem 0 .4rem; font-weight: 650;
+}
+h1 span { color: var(--accent); }
+.lede { font-size: 1.2rem; margin: 0 0 1.2rem; }
+h2 { font-size: 1.35rem; margin: 2.4rem 0 .6rem; font-weight: 650; }
+p { margin: 0 0 1rem; }
+.ver { color: var(--muted); font-size: .9rem; }
+code, .rev {
+  font-family: "SF Mono", "DejaVu Sans Mono", ui-monospace, Consolas, monospace;
+  font-size: .85em;
+}
+.dl { list-style: none; margin: 1.2rem 0; padding: 0; }
+.dl li { border-top: 1px solid var(--rule); }
+.dl li:last-child { border-bottom: 1px solid var(--rule); }
+.dl a.row {
+  display: flex; align-items: baseline; gap: .6rem; padding: .75rem .2rem;
+  text-decoration: none; color: var(--ink);
+}
+.dl a.row:hover { background: var(--wash); }
+.dl .name { font-weight: 650; }
+.dl .lead { flex: 1; border-bottom: 2px dotted var(--rule); transform: translateY(-.3em); min-width: 1rem; }
+.dl .what { color: var(--accent); letter-spacing: .04em; text-transform: uppercase; font-size: .8rem; }
+.dl .rev { color: var(--muted); font-size: .72rem; }
+details { border-left: 3px solid var(--rule); padding: .1rem 0 .1rem 1rem; margin: 0 0 1rem; }
+details[open] { border-color: var(--accent); }
+summary { cursor: pointer; }
+pre {
+  background: var(--wash); padding: .8rem 1rem; overflow-x: auto; margin: .6rem 0 1rem;
+  border: 1px solid var(--rule);
+}
+footer {
+  margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule);
+  font-size: .85rem; color: var(--muted);
+}
+@media (max-width: 36rem) {
+  html { font-size: 17px; }
+  h1 { font-size: 2.1rem; }
+  .dl .rev { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <a href="#top">Indianapolis 500</a>
+  <nav>
+    <a href="#download">Download</a>
+    <a href="https://github.com/indy89/indy89">Source</a>
+  </nav>
+</header>
+
+<h1 id="top">Indianapolis 500<span>.</span></h1>
+<p class="lede">The 1990 Amiga game, running on the original code, with a 3D view drawn at the size of the window.</p>
+<p>This is a port of <em>Indianapolis 500: The Simulation</em> (Papyrus Design Group / Electronic Arts). The game's own program drives an emulated Amiga: a 68000, the blitter, the copper, sprites, Paula and the CIAs. Practice, qualifying, the race, and the car settings are the original ones. The 3D view is drawn again with OpenGL, smoothly, from a model of the whole track read out of the game's data. Cockpit, text and menus stay as they are.</p>
+<p>The original disk is not included. You need an ADF image, or the ZIP file it came in.</p>
+
+<h2 id="download">Download</h2>
+<p class="ver">Version <span class="rev">@version@</span> — @version-note@</p>
+
+<ul class="dl">
+  <li><a class="row" href="downloads/@file-win64@">
+    <span class="name">Windows 64-bit</span><span class="rev">@version-win64@</span><span class="lead"></span><span class="what">ZIP</span></a></li>
+  <li><a class="row" href="downloads/r36s/indy500.zip">
+    <span class="name">R36S and ArkOS</span><span class="rev">@version-r36s@</span><span class="lead"></span><span class="what">PortMaster zip</span></a></li>
+  <li><a class="row" href="wasm/">
+    <span class="name">Play in the browser</span><span class="rev">@version-wasm@</span><span class="lead"></span><span class="what">WebAssembly</span></a></li>
+</ul>
+
+<details open>
+  <summary>Windows</summary>
+  <p>Extract the ZIP and, from a command prompt in that folder, run <code>indy500.exe game.zip</code>. Dropping the disk file onto <code>indy500.exe</code> does the same. The 3D view is OpenGL 3.3. Arrow keys or a gamepad drive. F12 opens the port menu, F11 switches to full screen. Changes to the disk and savestates stay in <code>%LOCALAPPDATA%\indianapolis500</code>.</p>
+</details>
+<details>
+  <summary>R36S, ArkOS and other PortMaster handhelds</summary>
+  <p>Put the zip in <code>ports/PortMaster/autoinstall/</code> and start PortMaster once, or unzip <code>Indy500.sh</code> and the <code>indy500/</code> folder into <code>/roms/ports/</code>. Then copy an ADF or a ZIP into <code>ports/indy500/</code>. The picture is OpenGL ES 3.0 on the 640×480 screen. Saves stay in <code>indy500/conf/</code>.</p>
+</details>
+<details>
+  <summary>Browser</summary>
+  <p><a href="wasm/">Open the page</a> and choose the disk. Nothing is uploaded: the disk and the saves stay in this browser, for this address. Drawing is WebGL 2. A gamepad works. F12 opens the port menu.</p>
+</details>
+<details>
+  <summary>Linux</summary>
+  <p>With Nix flakes:</p>
+  <pre>nix run github:indy89/indy89 -- 'Indianapolis 500 ….zip'</pre>
+  <p>Or build it with CMake, SDL3 and zlib. <code>--help</code> lists the options. A headset works here, with <code>--vr</code>, through OpenXR.</p>
+</details>
+
+<h2>What you drive with</h2>
+<p>Arrow keys or a gamepad. On a pad the left stick or a wheel steers, the triggers are throttle and brake, and the right stick looks around. A, B, the shoulders and the D-pad follow the game's keys. The brake, pressed again at a standstill, engages reverse until you use the throttle. F12 is the port's menu: savestates, graphics, controls. The game saves to its own disk; the image you pass is left untouched, and the changes go to a copy beside the savestates.</p>
+
+<footer>
+  <p>GPL-3.0-or-later. Source: <a href="https://github.com/indy89/indy89">indy89/indy89</a>. The game itself remains the work of Papyrus Design Group and Electronic Arts; this page distributes the port only.</p>
+</footer>
+</div>
+</body>
+</html>

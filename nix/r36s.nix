@@ -192,6 +192,7 @@ let
       "-DCMAKE_STRIP=${binutils}/bin/${tp}-strip"
       "-DCMAKE_BUILD_TYPE=Release"
       "-DCMAKE_SKIP_RPATH=ON"
+      "-DPROJECT_VERSION_FULL=${version}"
       "-DBUILD_TESTING=OFF"
       "-DINDY500_OPENXR=OFF"
       "-DINDY500_GLES=ON"

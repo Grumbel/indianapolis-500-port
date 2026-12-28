@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com> -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Indianapolis 500 — not found</title>
+<script>
+// GitHub Pages serves this page for every missing path. Windows downloads
+// carry their version in the name, so an old link goes to the list.
+if (/^\/downloads\/indy500-.*\.zip$/.test(location.pathname)) {
+  location.replace('/#download');
+}
+</script>
+<style>
+:root { --paper: #12110e; --ink: #ebe6da; --link: #f0d48a; }
+body { margin: 0; padding: 3rem 16px; background: var(--paper); color: var(--ink);
+       font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.55; }
+main { max-width: 36rem; margin: 0 auto; }
+a { color: var(--link); }
+</style>
+</head>
+<body>
+<main>
+<h1>Not found</h1>
+<p>There is nothing at this address. Windows downloads are renamed with every build; the current ones are on the <a href="/#download">download list</a>.</p>
+<p><a href="/">Indianapolis 500</a></p>
+</main>
+</body>
+</html>

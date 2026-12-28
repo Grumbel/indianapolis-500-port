@@ -26,6 +26,7 @@ let
     buildInputs = [ crossPkgs.sdl3 crossPkgs.zlib crossPkgs.windows.mcfgthreads ];
     cmakeFlags = [
       "-DCMAKE_BUILD_TYPE=Release"
+      "-DPROJECT_VERSION_FULL=${version}"
       "-DBUILD_TESTING=OFF"
       "-DINDY500_OPENXR=OFF"
       "-DSDL3_DIR=${crossPkgs.sdl3.dev}/lib/cmake/SDL3"

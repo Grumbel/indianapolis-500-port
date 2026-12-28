@@ -95,6 +95,7 @@ void usage(FILE* out) {
           "  --save-dir DIR     where changes to the disk and savestates are kept\n"
           "                     (default: $XDG_DATA_HOME/indianapolis500)\n"
           "  --no-save          discard changes to the disk\n"
+          "  --version          print the version and exit\n"
           "\n"
           "Testing:\n"
           "  --headless         no window and no sound, as fast as possible\n"
@@ -580,6 +581,13 @@ private:
     SDL_SetWindowFullscreen(win_, !full);
   }
 
+  void open_about() {
+    MenuPage page{"ABOUT", {}};
+    page.items.push_back({.text = "Version", .value = [] { return std::string(INDY500_VERSION); }});
+    page.items.push_back({.text = "Back", .select = [this] { menu_.pop(); }});
+    menu_.push(std::move(page));
+  }
+
   void open_menu() {
     if (!opt_.headless) {
       release_all();
@@ -597,6 +605,7 @@ private:
     page.items.push_back(choice("Processor", settings_.cpu_speed,
                                 {{1, "Amiga 500"}, {2, "2x"}, {4, "4x"}, {8, "8x"}, {16, "16x"}}));
     if (win_ && !opt_.headless) page.items.push_back({.text = "Full screen on / off", .select = [this] { toggle_fullscreen(); }});
+    page.items.push_back({.text = "About", .select = [this] { open_about(); }});
     page.items.push_back({.text = "Quit", .select = [this] { quit_ = true; }});
     menu_.push(std::move(page));
   }
@@ -1323,6 +1332,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
       return int(n);
     };
     if (a == "-h" || a == "--help") { usage(stdout); std::exit(0); }
+    else if (a == "--version") { std::printf("indy500 %s\n", INDY500_VERSION); std::exit(0); }
     else if (a == "--pal") opt.machine.video = amiga::Video::PAL;
     else if (a == "--cpu-speed") opt.cpu_speed = std::min(number(), amiga::MAX_CPU_SPEED);
     else if (a == "--disk-speed") opt.machine.disk_speed = number();
