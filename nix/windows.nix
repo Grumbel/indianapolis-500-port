@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # 64-bit Windows, cross-compiled with MinGW, as in Kurvenrausch. SDL3 is
-# nixpkgs' own. Anything else the exe imports (the MinGW thread library) is
-# copied from the build's own outputs. zlib is linked in.
+# nixpkgs' own, with desktop OpenGL turned back on. Anything else the exe
+# imports (the MinGW thread library) is copied from the build's own outputs.
+# zlib is linked in. opengl32.dll is a system library and is not copied.
 #
 #   nix build .#indy89-win64       the folder
 #   nix build .#indy89-win64-zip   indy89-<version>-win64.zip
@@ -19,18 +20,29 @@ let
   crossPkgs = pkgs.pkgsCross.mingwW64;
   cc = crossPkgs.stdenv.cc;
 
+  # nixpkgs turns OpenGL off for MinGW: openglSupport follows libGL, and
+  # libGL is not a Windows library. SDL is then built with the EGL entry
+  # points only, and a desktop context fails with "SDL not configured with
+  # OpenGL/WGL support". The 3D view needs WGL. It loads opengl32.dll at
+  # run time, so this does not link another library.
+  sdl3 = crossPkgs.sdl3.overrideAttrs (old: {
+    cmakeFlags = map (flag:
+      if lib.hasPrefix "-DSDL_OPENGL" flag then lib.cmakeBool "SDL_OPENGL" true else flag
+    ) old.cmakeFlags;
+  });
+
   game = crossPkgs.stdenv.mkDerivation {
     pname = "indy89-win64-build";
     inherit version;
     src = source;
     nativeBuildInputs = [ pkgs.cmake ];
-    buildInputs = [ crossPkgs.sdl3 crossPkgs.zlib crossPkgs.windows.mcfgthreads ];
+    buildInputs = [ sdl3 crossPkgs.zlib crossPkgs.windows.mcfgthreads ];
     cmakeFlags = [
       "-DCMAKE_BUILD_TYPE=Release"
       "-DPROJECT_VERSION_FULL=${version}"
       "-DBUILD_TESTING=OFF"
       "-DINDY89_OPENXR=OFF"
-      "-DSDL3_DIR=${crossPkgs.sdl3.dev}/lib/cmake/SDL3"
+      "-DSDL3_DIR=${sdl3.dev}/lib/cmake/SDL3"
     ];
   };
 
@@ -40,7 +52,7 @@ let
     cp ${game}/bin/indy89.exe $out/
     objdump=${cc}/bin/${cc.targetPrefix}objdump
     # SDL3.dll is in sdl3's "out" output; the default output is "lib".
-    roots="${crossPkgs.sdl3.out} ${crossPkgs.sdl3.dev} ${crossPkgs.zlib} ${crossPkgs.windows.mcfgthreads} ${cc.cc}"
+    roots="${sdl3.out} ${sdl3.dev} ${crossPkgs.zlib} ${crossPkgs.windows.mcfgthreads} ${cc.cc}"
     system_dll() {
       local n
       n=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')

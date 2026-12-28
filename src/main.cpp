@@ -391,7 +391,11 @@ public:
         print_startup_info();
         return true;
       }
-      SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");  // SDL_VIDEODRIVER overrides this
+      // The offscreen driver draws with EGL. Windows desktop GL is WGL, so a
+      // hidden window is used there instead. SDL_VIDEODRIVER overrides this.
+#ifndef _WIN32
+      SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+#endif
       if (!SDL_Init(SDL_INIT_VIDEO)) return sdl_error("SDL_Init");
       if (!open_gl_window(SDL_WINDOW_HIDDEN)) return false;
       print_startup_info();
@@ -909,10 +913,15 @@ private:
 #else
       const char* gl_api = "OpenGL 3.3";
 #endif
+#ifndef _WIN32
+      const char* where = opt_.headless ? " (offscreen)" : "";
+#else
+      const char* where = "";
+#endif
       if (opt_.msaa > 1)
-        printf("  renderer:    %s%s, MSAA %dx\n", gl_api, opt_.headless ? " (offscreen)" : "", opt_.msaa);
+        printf("  renderer:    %s%s, MSAA %dx\n", gl_api, where, opt_.msaa);
       else
-        printf("  renderer:    %s%s, no MSAA\n", gl_api, opt_.headless ? " (offscreen)" : "");
+        printf("  renderer:    %s%s, no MSAA\n", gl_api, where);
     } else {
       printf("  renderer:    %s\n", opt_.headless ? "none (headless)" : "software (original picture)");
     }
