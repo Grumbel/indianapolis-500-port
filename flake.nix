@@ -81,10 +81,7 @@
         };
         # `nix flake check` builds every package named indy89*. A new one
         # is included without a hand-written list.
-        checks = {
-          build = indy89;
-          indy89-packages = pkgs.linkFarm "indy89-packages" indy89Packages;
-        };
+        checks.default = pkgs.linkFarm "indy89-packages" indy89Packages;
         devShells.default = pkgs.mkShell {
           inputsFrom = [ indy89 ];
           shellHook = ''
