@@ -22,11 +22,11 @@ disk into `/roms/ports/indy500/`.
 | Button | Action |
 |---|---|
 | Left stick | steering; in menus, the joystick |
-| Left / right trigger | throttle / brake |
+| Right / left trigger | throttle / brake |
 | A, B | full throttle, brake; select in menus |
 | D-pad up / down | previous / next screen; joystick in menus |
 | D-pad left / right | lower / raise the value shown |
-| Shoulders | previous / next item on the screen |
+| Right / left shoulder | full throttle / full brake while driving |
 | X | hold the speed; in menus, Space |
 | Y | confirm in the pit box |
 | Back | the game's menu |

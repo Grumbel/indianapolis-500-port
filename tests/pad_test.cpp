@@ -85,6 +85,71 @@ int main() {
   check(pad::linear_steering(pad::Response::Device, true) && !pad::linear_steering(pad::Response::Device, false), "by the device");
   check(pad::linear_steering(pad::Response::Linear, false) && !pad::linear_steering(pad::Response::Curved, true), "forced response");
 
+  check(pad::invert_axis(100) == -100 && pad::invert_axis(-32768) == 32767 && pad::invert_axis(32767) == -32767, "invert an axis");
+  const pad::Control steer0 = pad::resolve_steer(nullptr);
+  check(steer0.source == pad::Source::Axis && steer0.index == 0 && !steer0.invert, "automatic steer is axis 0");
+  const pad::Control south = pad::resolve_button(nullptr, pad::BTN_SOUTH, true);
+  const pad::Control pov = pad::resolve_button(nullptr, pad::BTN_DPAD_UP, true);
+  check(south.source == pad::Source::Button && south.index == 0, "automatic A is the first button");
+  check(pov.source == pad::Source::Hat && pov.index == 0 && pov.rest == 1, "automatic d-pad is hat 0");
+  check(pad::button_for_raw(nullptr, 0) == pad::BTN_SOUTH && pad::button_for_raw(nullptr, 4) == pad::BTN_LEFT_SHOULDER,
+        "automatic raw buttons");
+  check(pad::button_for_hat(nullptr, 0, 8, true) == pad::BTN_DPAD_LEFT && pad::button_for_hat(nullptr, 1, 1, true) < 0,
+        "automatic hat");
+
+  pad::DeviceMap map;
+  pad::set_binding(map, -1, {pad::Source::Axis, 3, 1, 0});
+  pad::set_binding(map, -2, {pad::Source::Axis, 2, 0, -32768});
+  pad::set_binding(map, pad::BTN_SOUTH, {pad::Source::Button, 5, 0, 0});
+  check(pad::resolve_steer(&map).index == 3 && pad::resolve_steer(&map).invert == 1, "saved steer");
+  check(pad::button_for_raw(&map, 5) == pad::BTN_SOUTH && pad::button_for_raw(&map, 0) < 0, "A moved off button 0");
+  check(pad::button_for_raw(&map, 1) == pad::BTN_EAST, "an untouched button stays automatic");
+  pad::set_binding(map, -3, {pad::Source::Button, 0, 0, 0});
+  check(pad::button_for_raw(&map, 0) < 0, "a pedal button is not also a face button");
+  check(pad::resolve_button(&map, pad::BTN_SOUTH, false).index == 5, "A stays on its saved button");
+  pad::DeviceMap brake_button;
+  pad::set_binding(brake_button, -3, {pad::Source::Button, 0, 0, 0});
+  check(pad::resolve_button(&brake_button, pad::BTN_SOUTH, false).source == pad::Source::None, "brake on button 0 hides A");
+  pad::set_binding(map, -1, {pad::Source::Axis, 2, 0, 0});
+  check(map.throttle.source == pad::Source::None && map.steer.index == 2, "the latest binding keeps the axis");
+
+  const std::string guid(32, 'a');
+  pad::DeviceMap saved;
+  pad::set_binding(saved, -2, {pad::Source::Axis, 2, 0, -32768});
+  pad::set_binding(saved, pad::BTN_DPAD_UP, {pad::Source::Hat, 0, 0, 1});
+  std::string round_guid;
+  pad::DeviceMap round;
+  check(pad::parse_joymap(pad::format_joymap(guid, saved), round_guid, round), "a map survives the settings line");
+  check(round_guid == guid && round.throttle.index == 2 && round.throttle.rest == -32768, "pedal rest is kept");
+  check(round.button[pad::BTN_DPAD_UP].source == pad::Source::Hat && round.button[pad::BTN_DPAD_UP].rest == 1, "hat binding is kept");
+  check(!pad::parse_joymap("abcd", round_guid, round), "a short line is ignored");
+  pad::normalize_map(saved);
+  saved.throttle = {};
+  saved.button[pad::BTN_DPAD_UP] = {};
+  check(pad::blank_map(saved), "axis 0 and empty slots are automatic");
+
+  int base_axis[] = {-32768, 0};
+  int now_axis[] = {-32768, 8000};
+  uint8_t base_btn[] = {0, 0};
+  uint8_t now_btn[] = {0, 0};
+  int base_hat[] = {0};
+  int now_hat[] = {0};
+  check(!pad::capture_pick(pad::CaptureWant::Axis, base_axis, now_axis, 2, base_btn, now_btn, 2, base_hat, now_hat, 1).found,
+        "a small axis movement is ignored");
+  now_axis[1] = 8001;
+  const pad::CaptureHit axis = pad::capture_pick(pad::CaptureWant::Axis, base_axis, now_axis, 2, base_btn, now_btn, 2, base_hat, now_hat, 1);
+  check(axis.found && axis.control.source == pad::Source::Axis && axis.control.index == 1 && axis.control.rest == 0,
+        "the axis that moved, and where it rested");
+  now_btn[0] = 1;
+  now_hat[0] = 1;
+  const pad::CaptureHit button = pad::capture_pick(pad::CaptureWant::AxisOrButton, base_axis, now_axis, 2, base_btn, now_btn, 2, base_hat, now_hat, 1);
+  check(button.found && button.control.source == pad::Source::Button && button.control.index == 0, "a button wins over an axis");
+  now_btn[0] = 0;
+  const pad::CaptureHit hat = pad::capture_pick(pad::CaptureWant::ButtonOrHat, base_axis, now_axis, 2, base_btn, now_btn, 2, base_hat, now_hat, 1);
+  check(hat.found && hat.control.source == pad::Source::Hat && hat.control.rest == 1, "a hat direction");
+  const pad::CaptureHit steer = pad::capture_pick(pad::CaptureWant::Axis, base_axis, now_axis, 2, base_btn, now_btn, 2, base_hat, now_hat, 1);
+  check(steer.found && steer.control.source == pad::Source::Axis && steer.control.rest == 0, "steering keeps the axis");
+
   if (!failures) printf("ok\n");
   return failures != 0;
 }

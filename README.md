@@ -52,9 +52,10 @@ some shape ("Lighting": original, flat or smooth).
 In windows wider than 4:3 the 3D view fills the whole width, whatever the shape of
 the window; the original's cockpit is continued to both sides. Menus and
 title pictures stay 4:3. "Wide windows" turns this off. "Field of view" is how
-wide that 4:3 picture is, 90 degrees like the original. Wider shows more of the
-track and narrower shows less; the original cockpit picture stays put, so it
-matches the road at 90 degrees. A headset uses its own field of view. "Cockpit: 3D" puts a model of
+wide that 4:3 picture is. The menu sets it one degree at a time, from 60 to 140
+degrees, and 90 degrees matches the original. Wider shows more of the track.
+Narrower shows less. The original cockpit picture stays put, so it matches the
+road at 90 degrees. A headset uses its own field of view. "Cockpit: 3D" puts a model of
 the car around the driver, as in a headset, with either wide mirrors or real reflections.
 For a clearer view behind, set "Own car in reflections" to "hidden" in Graphics.
 This keeps the angle of the real mirrors and hides your car and its shadow in them.
@@ -93,21 +94,23 @@ angle, throttle and brake itself.
 | Gamepad, joystick or wheel | |
 |---|---|
 | Left stick or wheel | steering. A wheel keeps a proportion of full lock and holds the center. A stick is finer around the center and allows less lock as speed rises. The menu can force either response. "Steering amount" scales it: 100% is full lock at full deflection. |
-| Triggers or pedals | throttle / brake, analog (the menu can swap the two). Two pedals are throttle then brake. Three are clutch, throttle, brake, and the clutch is ignored. A wheel with no pedals uses a separate pedal board. |
+| Triggers or pedals | throttle and brake, analog. On a gamepad the right trigger is throttle and the left is brake; "Gamepad triggers" swaps them. Two pedals are throttle then brake. Three are clutch, throttle, brake, and the clutch is ignored. A wheel with no pedals uses a separate pedal board. |
 | Right stick | look around, on a gamepad (see below) |
 | A, B | full throttle, brake; select in menus |
 | Brake, pressed again at a standstill | reverse, until the throttle is used |
 | D-pad or hat, up / down | driving and in the pits: previous / next screen (F1–F10, and the pit crew in the pit box); joystick in menus |
 | D-pad or hat, left / right | lower / raise the value shown, hold to repeat |
-| Shoulder buttons | previous / next wheel or item of the screen |
+| Shoulder buttons | on a gamepad, full throttle (right) and full brake (left) while driving. On a joystick, previous / next item of the screen |
 | X | hold the speed (key C); in menus Space |
 | Y | Return: in the pit box, carry out the change (fuel, tires) |
 | Back | Escape: the game's menu |
 | Start | the port's menu |
 
-A wheel is preferred when a wheel and a gamepad are both plugged in. Any other
-joystick is used too: its first axis steers, and its hat and face buttons match
-a gamepad. Menus listen to the hat and the buttons.
+A wheel is preferred when a wheel and a gamepad are both plugged in. "Joystick
+mapping" under Controls assigns a plain joystick: choose a row and move that
+control. The assignment is kept for that device. With no assignment, the first
+axis steers, and the hat and face buttons match a gamepad. Menus listen to the
+hat and the buttons.
 
 The right stick can work in three ways ("Right stick: look around" under "Controls"):
 

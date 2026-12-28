@@ -187,7 +187,7 @@ The original's screen is a 4:3 picture in the middle (`Renderer::render`). In a 
 view keeps its height and gets more degrees on both sides: 90° at 4:3, 106° at 16:9, 121° at
 21:9, 143° at most; beyond that there are bars again. The bar with the lap information goes on in its color.
 
-"Field of view" in the menu (outside a headset) replaces that 90°. It scales the 3D view; the
+"Field of view" in the menu (outside a headset) replaces that 90°, one degree at a time from 60° to 140°. It scales the 3D view; the
 original's picture stays where it is, so the cockpit lines up with the road at 90° and a 3D cockpit
 follows the new field. A wide window still adds the same fraction on both sides. A headset keeps
 the field it reports.

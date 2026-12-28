@@ -49,6 +49,8 @@ static_assert(SDL_GAMEPAD_BUTTON_RIGHT_STICK == 8 && SDL_GAMEPAD_BUTTON_LEFT_SHO
 static_assert(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER == 10);
 static_assert(SDL_GAMEPAD_BUTTON_DPAD_UP == 11 && SDL_GAMEPAD_BUTTON_DPAD_DOWN == 12);
 static_assert(SDL_GAMEPAD_BUTTON_DPAD_LEFT == 13 && SDL_GAMEPAD_BUTTON_DPAD_RIGHT == 14);
+static_assert(pad::BTN_SOUTH == SDL_GAMEPAD_BUTTON_SOUTH && pad::BTN_RIGHT_SHOULDER == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+static_assert(pad::BTN_DPAD_RIGHT == SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
 static_assert(SDL_HAT_UP == 0x01 && SDL_HAT_RIGHT == 0x02 && SDL_HAT_DOWN == 0x04 && SDL_HAT_LEFT == 0x08);
 
 namespace fs = std::filesystem;
@@ -554,12 +556,21 @@ private:
     controls_.set_linear(settings_.steer_response == int(pad::Response::Linear));
   }
 
+  void save_settings() {
+    if (settings_path_.empty()) return;
+    if (!settings_.save(settings_path_)) menu_.message = "Cannot write " + settings_path_.string();
+    else persist_files();
+  }
+
   MenuItem choice(const char* text, int& value, std::vector<std::pair<int, const char*>> options) {
     auto index = [options, &value] {
-      int best = 0;
-      for (int i = 0; i < int(options.size()); ++i)
-        if (options[size_t(i)].first <= value) best = i;
-      return best;
+      int best = -1;
+      for (int i = 0; i < int(options.size()); ++i) {
+        const int v = options[size_t(i)].first;
+        if (v > value) continue;
+        if (best < 0 || v >= options[size_t(best)].first) best = i;
+      }
+      return best < 0 ? 0 : best;
     };
     MenuItem item;
     item.text = text;
@@ -568,10 +579,22 @@ private:
       const int n = int(options.size());
       value = options[size_t((index() + step + n) % n)].first;
       apply_settings();
-      if (!settings_path_.empty()) {
-        if (!settings_.save(settings_path_)) menu_.message = "Cannot write " + settings_path_.string();
-        else persist_files();
-      }
+      save_settings();
+    };
+    return item;
+  }
+
+  // Left decreases and right increases, stopping at the ends. Select counts as right.
+  MenuItem stepper(const char* text, int& value, int least, int most, const char* unit) {
+    MenuItem item;
+    item.text = text;
+    item.value = [&value, unit] { return std::to_string(value) + " " + unit; };
+    item.change = [this, &value, least, most](int step) {
+      const int next = std::clamp(value + step, least, most);
+      if (next == value) return;
+      value = next;
+      apply_settings();
+      save_settings();
     };
     return item;
   }
@@ -620,11 +643,7 @@ private:
       page.items.push_back(choice("Lighting", settings_.lighting, {{0, "original"}, {1, "flat"}, {2, "smooth"}}));
       page.items.push_back(choice("Mirrors", settings_.mirrors, {{0, "original"}, {1, "sharp"}}));
       page.items.push_back(choice("Wide windows", settings_.widescreen, {{0, "4:3 picture"}, {1, "filled"}}));
-      if (!vr_)
-        page.items.push_back(choice("Field of view", settings_.fov,
-                                    {{60, "60 degrees"}, {70, "70 degrees"}, {80, "80 degrees"}, {90, "90 degrees"},
-                                     {100, "100 degrees"}, {110, "110 degrees"}, {120, "120 degrees"},
-                                     {130, "130 degrees"}, {140, "140 degrees"}}));
+      if (!vr_) page.items.push_back(stepper("Field of view", settings_.fov, 60, 140, "degrees"));
       page.items.push_back(choice("Cockpit", settings_.cockpit, {{0, "original"}, {1, "3D"}}));
       page.items.push_back(choice("3D cockpit: mirrors", settings_.vr_mirrors, {{0, "wide picture"}, {1, "real reflection"}}));
       page.items.push_back(choice("Own car in reflections", settings_.mirror_car, {{0, "hidden"}, {1, "visible"}}));
@@ -643,14 +662,202 @@ private:
 
   void open_controls() {
     MenuPage page{"CONTROLS", {}};
-    page.items.push_back(choice("Triggers", settings_.swap_triggers, {{0, "LT throttle, RT brake"}, {1, "LT brake, RT throttle"}}));
+    page.items.push_back(choice("Gamepad triggers", settings_.swap_triggers,
+                                {{1, "RT throttle, LT brake"}, {0, "LT throttle, RT brake"}}));
     page.items.push_back(choice("Steering response", settings_.steer_response,
                                 {{0, "wheel linear, stick curved"}, {1, "linear"}, {2, "finer at center"}}));
     page.items.push_back(choice("Steering amount", settings_.steering,
                                 {{40, "40%"}, {60, "60%"}, {80, "80%"}, {100, "100%"}, {130, "130%"}, {160, "160%"}, {200, "200%"}}));
     if (gl_ && !vr_) page.items.push_back(choice("Right stick: look around", settings_.look, {{0, "off"}, {1, "turn, click: ahead"}, {2, "point (360 degrees)"}}));
     page.items.push_back({.text = "Device", .value = [this] { return device_label(); }});
+    page.items.push_back({.text = "Joystick mapping", .value = [this] { return joystick_map_label(); }, .select = [this] { open_joystick(); }});
     menu_.push(std::move(page));
+  }
+
+  // Keep a failure from save_settings; otherwise show `text`.
+  void note(const std::string& text) {
+    if (menu_.message.compare(0, 6, "Cannot") != 0) menu_.message = text;
+  }
+
+  std::string joystick_map_label() const {
+    if (joy_) return settings_.joymap(joy_guid_) ? "custom" : "automatic";
+    if (pad_) return "gamepad layout";
+    return "no joystick";
+  }
+
+  static const char* joy_button_name(int which) {
+    static constexpr const char* names[] = {
+        "A  throttle, select", "B  brake, back", "X  cruise", "Y  confirm", "Back", "Guide", "Start  port menu",
+        "Left stick click", "Right stick click", "Left shoulder", "Right shoulder", "D-pad up", "D-pad down",
+        "D-pad left", "D-pad right"};
+    if (which < 0 || which >= pad::BUTTON_COUNT) return "Button";
+    return names[which];
+  }
+
+  std::string button_label(int which) const {
+    if (!joy_) return "not set";
+    const bool hats = SDL_GetNumJoystickHats(joy_) > 0;
+    pad::Control c = pad::resolve_button(settings_.joymap(joy_guid_), which, hats);
+    c.invert = 0;
+    return pad::control_label(c);
+  }
+
+  std::string pedal_label(const pad::Control& slot, int which) const {
+    if (slot.source != pad::Source::None) return pad::control_label(slot);
+    if (pedal_axis_[which] < 0) return "not set";
+    const char* where = pedals_ ? "pedal board axis " : "axis ";
+    return std::string(where) + std::to_string(pedal_axis_[which]);
+  }
+
+  void store_map(pad::DeviceMap map) {
+    pad::normalize_map(map);
+    if (pad::blank_map(map)) settings_.clear_joymap(joy_guid_);
+    else settings_.set_joymap(joy_guid_, std::move(map));
+    save_settings();
+    ensure_pedals();
+  }
+
+  void toggle_steer_invert() {
+    if (!joy_) return;
+    pad::DeviceMap map;
+    const pad::DeviceMap* cur = settings_.joymap(joy_guid_);
+    if (cur) map = *cur;
+    pad::Control steer = pad::resolve_steer(cur);
+    steer.invert = steer.invert ? 0 : 1;
+    pad::set_binding(map, -1, steer);
+    store_map(std::move(map));
+  }
+
+  void open_joystick() {
+    if (!joy_) {
+      menu_.message = pad_ ? "This gamepad uses SDL's layout" : "No joystick is connected";
+      return;
+    }
+    MenuPage page{"JOYSTICK", {}};
+    page.items.push_back({.text = "Device", .value = [this] {
+                            if (!joy_) return std::string("not set");
+                            const char* name = SDL_GetJoystickName(joy_);
+                            std::string text = name && *name ? name : "joystick";
+                            if (text.size() > 28) text.resize(28);
+                            return text;
+                          }});
+    page.items.push_back({.text = "Steering", .value = [this] {
+                            if (!joy_) return std::string("not set");
+                            pad::Control c = pad::resolve_steer(settings_.joymap(joy_guid_));
+                            c.invert = 0;
+                            return pad::control_label(c);
+                          },
+                          .select = [this] { begin_capture(-1); }});
+    page.items.push_back({.text = "Steering direction", .value = [this] {
+                            const pad::Control c = pad::resolve_steer(joy_ ? settings_.joymap(joy_guid_) : nullptr);
+                            return std::string(c.invert ? "reversed" : "normal");
+                          },
+                          .change = [this](int) { toggle_steer_invert(); }});
+    page.items.push_back({.text = "Throttle", .value = [this] {
+                            const pad::DeviceMap* map = settings_.joymap(joy_guid_);
+                            return pedal_label(map ? map->throttle : pad::Control{}, 0);
+                          },
+                          .select = [this] { begin_capture(-2); }});
+    page.items.push_back({.text = "Brake", .value = [this] {
+                            const pad::DeviceMap* map = settings_.joymap(joy_guid_);
+                            return pedal_label(map ? map->brake : pad::Control{}, 1);
+                          },
+                          .select = [this] { begin_capture(-3); }});
+    page.items.push_back({.text = "Buttons", .select = [this] { open_joy_buttons(); }});
+    page.items.push_back({.text = "Use automatic detection", .value = [this] { return joystick_map_label(); },
+                          .select = [this] {
+                            settings_.clear_joymap(joy_guid_);
+                            save_settings();
+                            ensure_pedals();
+                            note("Using automatic detection");
+                          }});
+    menu_.push(std::move(page));
+  }
+
+  void open_joy_buttons() {
+    if (!joy_) { menu_.message = "No joystick is connected"; return; }
+    MenuPage page{"BUTTONS", {}};
+    for (int i = 0; i < pad::BUTTON_COUNT; ++i) {
+      MenuItem item;
+      item.text = joy_button_name(i);
+      item.value = [this, i] { return button_label(i); };
+      item.select = [this, i] { begin_capture(i); };
+      page.items.push_back(std::move(item));
+    }
+    menu_.push(std::move(page));
+  }
+
+  const char* capture_prompt() const {
+    if (capture_slot_ == -1) return "Turn it. Escape cancels. Backspace clears.";
+    if (capture_slot_ < 0) return "Move it or press it. Escape cancels. Backspace clears.";
+    if (pad::dpad_bit(capture_slot_)) return "Press the direction. Escape cancels. Backspace clears.";
+    return "Press the button. Escape cancels. Backspace clears.";
+  }
+
+  void begin_capture(int slot) {
+    if (!joy_) { menu_.message = "No joystick is connected"; return; }
+    capturing_ = true;
+    capture_armed_ = false;
+    capture_slot_ = slot;
+    menu_.message = "Let go of every control. Escape cancels.";
+  }
+
+  void commit_binding(pad::Control control) {
+    pad::DeviceMap map;
+    if (const pad::DeviceMap* cur = settings_.joymap(joy_guid_)) map = *cur;
+    if (capture_slot_ == -1) control.invert = map.steer.invert;
+    pad::set_binding(map, capture_slot_, control);
+    store_map(std::move(map));
+    capturing_ = false;
+    note("Set to " + pad::control_label(control));
+  }
+
+  void clear_capture_slot() {
+    pad::DeviceMap map;
+    if (const pad::DeviceMap* cur = settings_.joymap(joy_guid_)) map = *cur;
+    pad::set_binding(map, capture_slot_, {});
+    store_map(std::move(map));
+    capturing_ = false;
+    note("Cleared");
+  }
+
+  pad::CaptureWant capture_want() const {
+    if (capture_slot_ == -1) return pad::CaptureWant::Axis;
+    if (capture_slot_ < 0) return pad::CaptureWant::AxisOrButton;
+    if (pad::dpad_bit(capture_slot_)) return pad::CaptureWant::ButtonOrHat;
+    return pad::CaptureWant::Button;
+  }
+
+  void poll_capture() {
+    if (!joy_) { capturing_ = false; return; }
+    const int naxis = std::clamp(SDL_GetNumJoystickAxes(joy_), 0, 16);
+    const int nbtn = std::clamp(SDL_GetNumJoystickButtons(joy_), 0, 64);
+    const int nhat = std::clamp(SDL_GetNumJoystickHats(joy_), 0, 4);
+    int now_axis[16] = {};
+    uint8_t now_btn[64] = {};
+    int now_hat[4] = {};
+    for (int i = 0; i < naxis; ++i) now_axis[i] = SDL_GetJoystickAxis(joy_, i);
+    for (int i = 0; i < nbtn; ++i) now_btn[i] = SDL_GetJoystickButton(joy_, i) ? 1 : 0;
+    for (int i = 0; i < nhat; ++i) now_hat[i] = SDL_GetJoystickHat(joy_, i);
+    if (!capture_armed_) {
+      for (int i = 0; i < nbtn; ++i)
+        if (now_btn[i]) { menu_.message = "Let go of every control. Escape cancels."; return; }
+      for (int i = 0; i < nhat; ++i)
+        if (now_hat[i]) { menu_.message = "Center the hat. Escape cancels."; return; }
+      capture_axis_n_ = naxis;
+      capture_btn_n_ = nbtn;
+      capture_hat_n_ = nhat;
+      std::copy_n(now_axis, naxis, capture_base_axis_);
+      std::copy_n(now_btn, nbtn, capture_base_btn_);
+      std::copy_n(now_hat, nhat, capture_base_hat_);
+      capture_armed_ = true;
+      menu_.message = capture_prompt();
+      return;
+    }
+    const pad::CaptureHit hit = pad::capture_pick(capture_want(), capture_base_axis_, now_axis, std::min(capture_axis_n_, naxis),
+                                                   capture_base_btn_, now_btn, std::min(capture_btn_n_, nbtn), capture_base_hat_,
+                                                   now_hat, std::min(capture_hat_n_, nhat));
+    if (hit.found) commit_binding(hit.control);
   }
 
   static constexpr int SLOTS = 10;
@@ -784,6 +991,15 @@ private:
         case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
           bool down = e.key.down;
           SDL_Scancode sc = e.key.scancode;
+          if (sc == SDL_SCANCODE_ESCAPE && !down) capture_escape_ = false;
+          // The key that cancels a capture repeats; that repeat must not also leave the page.
+          if (capture_escape_ && sc == SDL_SCANCODE_ESCAPE) break;
+          if (capturing_ && down && !(e.key.mod & SDL_KMOD_ALT)) {
+            if (sc == SDL_SCANCODE_ESCAPE) { capturing_ = false; capture_escape_ = true; menu_.message = "Cancelled"; break; }
+            if (sc == SDL_SCANCODE_BACKSPACE) { clear_capture_slot(); break; }
+            if (sc == SDL_SCANCODE_F12) { capturing_ = false; toggle_menu(); break; }
+            break;
+          }
           if (Menu::Key k; menu_.open() && down && !(e.key.mod & SDL_KMOD_ALT) && menu_key(sc, k)) { menu_.key(k); break; }
           if (e.key.repeat) break;
           if (down && (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT)))) {
@@ -818,21 +1034,23 @@ private:
           if (pad_ && e.gbutton.which == id_) pad_button(SDL_GamepadButton(e.gbutton.button), e.gbutton.down);
           break;
         case SDL_EVENT_JOYSTICK_BUTTON_DOWN: case SDL_EVENT_JOYSTICK_BUTTON_UP:
-          // A gamepad already reports these as gamepad buttons.
-          if (!pad_ && joy_ && e.jbutton.which == id_)
-            if (const int b = pad::raw_button(e.jbutton.button); b >= 0)
+          // A gamepad already reports these as gamepad buttons. Capture reads them by polling.
+          if (!pad_ && joy_ && e.jbutton.which == id_ && !capturing_)
+            if (const int b = pad::button_for_raw(settings_.joymap(joy_guid_), e.jbutton.button); b >= 0)
               pad_button(SDL_GamepadButton(b), e.jbutton.down);
           break;
         case SDL_EVENT_JOYSTICK_HAT_MOTION:
-          if (!pad_ && joy_ && e.jhat.which == id_ && e.jhat.hat == 0) apply_hat(e.jhat.value);
+          if (!pad_ && joy_ && e.jhat.which == id_ && !capturing_) apply_mapped_hat(e.jhat.hat, e.jhat.value);
           break;
         default: break;
       }
     }
-    if (pad_ || joy_) poll_pad();
+    if (capturing_) poll_capture();
+    else if (pad_ || joy_) poll_pad();
   }
 
   void toggle_menu() {
+    capturing_ = false;
     if (menu_.open()) menu_.close();
     else open_menu();
   }
@@ -880,7 +1098,9 @@ private:
     id_ = 0;
     wheel_ = false;
     own_pedals_ = false;
-    hat_ = 0;
+    joy_guid_.clear();
+    capturing_ = false;
+    std::fill_n(hat_state_, 4, 0);
     pedal_axis_[0] = pedal_axis_[1] = -1;
     m_.joystick(false, false, false, false, false);
     controls_.set(0, 0, 0);
@@ -936,7 +1156,11 @@ private:
   }
 
   void ensure_pedals() {
-    if (pad_ || !joy_ || !wheel_ || own_pedals_) {
+    const pad::DeviceMap* custom = joy_ ? settings_.joymap(joy_guid_) : nullptr;
+    const bool both = custom && custom->throttle.source != pad::Source::None && custom->brake.source != pad::Source::None;
+    // Both pedals saved on this joystick: a separate board is no longer read.
+    // One saved pedal leaves the other on the board.
+    if (pad_ || !joy_ || !wheel_ || own_pedals_ || both) {
       close_pedals();
       return;
     }
@@ -984,6 +1208,11 @@ private:
       joy_ = SDL_OpenJoystick(id);
       if (!joy_) { wheel_ = false; return; }
       id_ = SDL_GetJoystickID(joy_);
+      char guid[33] = {};
+      SDL_GUIDToString(SDL_GetJoystickGUID(joy_), guid, int(sizeof guid));
+      joy_guid_ = guid;
+      for (char& c : joy_guid_)
+        if (c >= 'A' && c <= 'F') c = char(c - 'A' + 'a');
       bind_pedals(joy_, true, wheel_);
       own_pedals_ = pedal_axis_[0] >= 0 || pedal_axis_[1] >= 0;
     }
@@ -1006,16 +1235,61 @@ private:
     open_device();
   }
 
-  void apply_hat(int value) {
-    const pad::DPad now = pad::hat(value), was = pad::hat(hat_);
-    hat_ = value;
-    auto edge = [this](bool down, bool before, SDL_GamepadButton b) {
-      if (down != before) pad_button(b, down);
-    };
-    edge(now.up, was.up, SDL_GAMEPAD_BUTTON_DPAD_UP);
-    edge(now.down, was.down, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
-    edge(now.left, was.left, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
-    edge(now.right, was.right, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+  void apply_mapped_hat(int hat, int value) {
+    if (hat < 0 || hat >= 4) return;
+    const int before = hat_state_[hat];
+    hat_state_[hat] = value;
+    const pad::DeviceMap* over = settings_.joymap(joy_guid_);
+    const bool has_hat = SDL_GetNumJoystickHats(joy_) > 0;
+    const int changed = (before ^ value) & 0xF;
+    for (int bit = 1; bit <= 8; bit <<= 1) {
+      if (!(changed & bit)) continue;
+      const int b = pad::button_for_hat(over, hat, bit, has_hat);
+      if (b >= 0) pad_button(SDL_GamepadButton(b), (value & bit) != 0);
+    }
+  }
+
+  bool joy_pedal_axis(int axis) const {
+    const pad::DeviceMap* over = settings_.joymap(joy_guid_);
+    if (over) {
+      if (over->throttle.source == pad::Source::Axis && over->throttle.index == axis) return true;
+      if (over->brake.source == pad::Source::Axis && over->brake.index == axis) return true;
+    }
+    return !pedals_ && (pedal_axis_[0] == axis || pedal_axis_[1] == axis);
+  }
+
+  int steer_axis_raw() const {
+    const pad::Control steer = pad::resolve_steer(settings_.joymap(joy_guid_));
+    if (!joy_ || steer.index < 0 || steer.index >= SDL_GetNumJoystickAxes(joy_)) return 0;
+    const int raw = SDL_GetJoystickAxis(joy_, steer.index);
+    return steer.invert ? pad::invert_axis(raw) : raw;
+  }
+
+  int stick_y() const {
+    if (pad_) return SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFTY);
+    if (!joy_ || SDL_GetNumJoystickAxes(joy_) < 2 || joy_pedal_axis(1)) return 0;
+    if (pad::resolve_steer(settings_.joymap(joy_guid_)).index == 1) return 0;
+    return SDL_GetJoystickAxis(joy_, 1);
+  }
+
+  bool joy_held(int which) const {
+    if (!joy_) return false;
+    const pad::Control c = pad::resolve_button(settings_.joymap(joy_guid_), which, SDL_GetNumJoystickHats(joy_) > 0);
+    if (c.source == pad::Source::Button && c.index >= 0 && c.index < SDL_GetNumJoystickButtons(joy_))
+      return SDL_GetJoystickButton(joy_, c.index);
+    if (c.source == pad::Source::Hat && c.index >= 0 && c.index < SDL_GetNumJoystickHats(joy_))
+      return (SDL_GetJoystickHat(joy_, c.index) & c.rest) != 0;
+    return false;
+  }
+
+  float pedal_value(const pad::Control& control, SDL_Joystick* joy) const {
+    if (!joy || control.source == pad::Source::None) return 0;
+    if (control.source == pad::Source::Axis && control.index >= 0 && control.index < SDL_GetNumJoystickAxes(joy))
+      return pad::pedal_from_rest(SDL_GetJoystickAxis(joy, control.index), control.rest);
+    if (control.source == pad::Source::Button && control.index >= 0 && control.index < SDL_GetNumJoystickButtons(joy) &&
+        SDL_GetJoystickButton(joy, control.index))
+      return 1;
+    return 0;
   }
 
   void pad_button(SDL_GamepadButton b, bool down) {
@@ -1043,6 +1317,8 @@ private:
       return;
     }
     if (down && controls_.driving()) {
+      // On a gamepad the shoulders are full throttle and brake, read in poll_pad.
+      if (pad_ && (b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER || b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) return;
       pad_adjust_at_ = SDL_GetTicks() + 400;
       if (adjust(b)) return;
     }
@@ -1078,7 +1354,7 @@ private:
       }
       case SDL_GAMEPAD_BUTTON_DPAD_LEFT: tap(SDL_SCANCODE_COMMA); return true;
       case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: tap(SDL_SCANCODE_PERIOD); return true;
-      case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: tap(SDL_SCANCODE_BACKSPACE); return true;  // wheel or item
+      case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: tap(SDL_SCANCODE_BACKSPACE); return true;  // joystick: previous item
       case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: tap(SDL_SCANCODE_SPACE); return true;
       default: return false;
     }
@@ -1095,9 +1371,8 @@ private:
     controls_.set_linear(linear);
     controls_.hold(wheel_ && controls_.driving() && !menu_.open());
 
-    const int x = pad_ ? SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFTX) : SDL_GetJoystickAxis(joy_, 0);
-    const int y = pad_ ? SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFTY)
-                       : (SDL_GetNumJoystickAxes(joy_) > 1 ? SDL_GetJoystickAxis(joy_, 1) : 0);
+    const int x = pad_ ? SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFTX) : steer_axis_raw();
+    const int y = stick_y();
     constexpr int DEAD = 12000;
     if (menu_.open()) {
       // The wheel's rim is not a menu stick. The hat and the buttons are.
@@ -1115,31 +1390,33 @@ private:
     if (pad_) head_.stick(float(SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_RIGHTX)) / 32000,
                           float(SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_RIGHTY)) / 32000);
     // The button that closed the menu is not for the game.
-    const bool fire = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_SOUTH)
-                           : SDL_GetNumJoystickButtons(joy_) > 0 && SDL_GetJoystickButton(joy_, 0);
-    const bool second = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_EAST)
-                             : SDL_GetNumJoystickButtons(joy_) > 1 && SDL_GetJoystickButton(joy_, 1);
+    const bool fire = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_SOUTH) : joy_held(pad::BTN_SOUTH);
+    const bool second = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_EAST) : joy_held(pad::BTN_EAST);
     bool use_fire = fire, use_second = second;
     if (pad_wait_) {
       if (fire || second) use_fire = use_second = false;
       else pad_wait_ = false;
     }
-    const pad::DPad pov = !pad_ && SDL_GetNumJoystickHats(joy_) > 0 ? pad::hat(SDL_GetJoystickHat(joy_, 0)) : pad::DPad{};
-    const bool up = (pad_ && SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_UP)) || pov.up;
-    const bool down = (pad_ && SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) || pov.down;
-    const bool left = (pad_ && SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) || pov.left;
-    const bool right = (pad_ && SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) || pov.right;
+    const bool up = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_UP) : joy_held(pad::BTN_DPAD_UP);
+    const bool down = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_DOWN) : joy_held(pad::BTN_DPAD_DOWN);
+    const bool left = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_LEFT) : joy_held(pad::BTN_DPAD_LEFT);
+    const bool right = pad_ ? SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) : joy_held(pad::BTN_DPAD_RIGHT);
     if (controls_.driving()) {
       float throttle = 0, brake = 0;
       if (pad_) {
         throttle = pad::trigger(SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
         brake = pad::trigger(SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+        if (settings_.swap_triggers) std::swap(throttle, brake);
+        if (SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) throttle = 1;
+        if (SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) brake = 1;
       } else {
+        const pad::DeviceMap* over = settings_.joymap(joy_guid_);
         SDL_Joystick* ped = pedals_ ? pedals_ : joy_;
-        if (pedal_axis_[0] >= 0) throttle = pad::pedal_from_rest(SDL_GetJoystickAxis(ped, pedal_axis_[0]), pedal_rest_[0]);
-        if (pedal_axis_[1] >= 0) brake = pad::pedal_from_rest(SDL_GetJoystickAxis(ped, pedal_axis_[1]), pedal_rest_[1]);
+        if (over && over->throttle.source != pad::Source::None) throttle = pedal_value(over->throttle, joy_);
+        else if (pedal_axis_[0] >= 0) throttle = pad::pedal_from_rest(SDL_GetJoystickAxis(ped, pedal_axis_[0]), pedal_rest_[0]);
+        if (over && over->brake.source != pad::Source::None) brake = pedal_value(over->brake, joy_);
+        else if (pedal_axis_[1] >= 0) brake = pad::pedal_from_rest(SDL_GetJoystickAxis(ped, pedal_axis_[1]), pedal_rest_[1]);
       }
-      if (settings_.swap_triggers) std::swap(throttle, brake);
       const float steer = wheel_ ? pad::wheel_axis(x, !linear) : pad::gamepad_stick(x, !linear);
       controls_.set(steer, use_fire ? 1 : throttle, use_second ? 1 : brake);
       m_.joystick(false, false, false, false, false);
@@ -1296,9 +1573,16 @@ private:
   SDL_Joystick* pedals_ = nullptr;  // a separate pedal board for a wheel
   SDL_JoystickID id_ = 0, pedal_id_ = 0;
   bool wheel_ = false, own_pedals_ = false;
+  std::string joy_guid_;
   int pedal_axis_[2] = {-1, -1};
   int pedal_rest_[2] = {};
-  int hat_ = 0;
+  int hat_state_[4] = {};
+  bool capturing_ = false, capture_armed_ = false, capture_escape_ = false;
+  int capture_slot_ = 0;
+  int capture_base_axis_[16] = {};
+  uint8_t capture_base_btn_[64] = {};
+  int capture_base_hat_[4] = {};
+  int capture_axis_n_ = 0, capture_btn_n_ = 0, capture_hat_n_ = 0;
   SDL_Scancode pad_keys_[SDL_GAMEPAD_BUTTON_COUNT] = {};  // sent for buttons that are down
   int pad_dir_ = 0;
   Uint64 pad_repeat_ = 0, pad_adjust_at_ = 0;

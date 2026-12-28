@@ -4,11 +4,15 @@
 // What the menu can change, and the file it is kept in ("key=value" lines).
 #pragma once
 
+#include "pad.hpp"
+
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 struct Settings {
   int new_view = 1;     // draw the 3D view with OpenGL
@@ -21,7 +25,7 @@ struct Settings {
   int fov = 90;         // degrees across the 4:3 picture, outside a headset
   int cockpit = 0;      // in the window: 0 = the original's picture, 1 = 3D
   int cpu_speed = 8;
-  int swap_triggers = 0;  // 0: left = throttle, right = brake
+  int swap_triggers = 1;  // gamepad: 0 left trigger throttle, 1 right trigger throttle
   int steering = 100;     // percent of full lock
   int steer_response = 0; // 0 = wheel linear and stick curved, 1 = linear, 2 = finer at the center
   int look = 1;           // right stick: 0 = unused, 1 = turns the head, 2 = points where to look
@@ -30,6 +34,27 @@ struct Settings {
   int vr_level = 0;       // 1: the horizon does not tilt with the car
   int vr_mirrors = 1;     // of the 3D car, also in the window: 0 = a wide picture on the glass, 1 = stereo
   int mirror_car = 1;    // show the player's car in real reflections
+
+  // One assignment per joystick GUID. Absent means automatic detection.
+  std::vector<std::pair<std::string, pad::DeviceMap>> joymaps;
+
+  const pad::DeviceMap* joymap(const std::string& guid) const {
+    for (const auto& entry : joymaps)
+      if (entry.first == guid) return &entry.second;
+    return nullptr;
+  }
+  void set_joymap(const std::string& guid, pad::DeviceMap map) {
+    if (guid.size() != 32) return;
+    for (auto& entry : joymaps)
+      if (entry.first == guid) {
+        entry.second = std::move(map);
+        return;
+      }
+    joymaps.emplace_back(guid, std::move(map));
+  }
+  void clear_joymap(const std::string& guid) {
+    std::erase_if(joymaps, [&](const auto& entry) { return entry.first == guid; });
+  }
 
   // Calls f(key, value, least, most) for each.
   template <class F> void each(F f) {
@@ -56,9 +81,20 @@ struct Settings {
 
   void load(const std::filesystem::path& path) {
     std::ifstream in(path);
+    joymaps.clear();
     for (std::string line; std::getline(in, line);) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
       const size_t eq = line.find('=');
       if (eq == std::string::npos) continue;
+      if (line.compare(0, eq, "joymap") == 0) {
+        std::string guid;
+        pad::DeviceMap map;
+        if (pad::parse_joymap(line.substr(eq + 1), guid, map)) {
+          pad::normalize_map(map);
+          if (!pad::blank_map(map)) set_joymap(guid, std::move(map));
+        }
+        continue;
+      }
       each([&](const char* key, int& value, int least, int most) {
         if (line.compare(0, eq, key) == 0) value = std::clamp(std::atoi(line.c_str() + eq + 1), least, most);
       });
@@ -69,6 +105,8 @@ struct Settings {
     std::filesystem::create_directories(path.parent_path(), ec);
     std::ofstream out(path);
     each([&](const char* key, int& value, int, int) { out << key << "=" << value << "\n"; });
+    for (const auto& entry : joymaps)
+      out << "joymap=" << pad::format_joymap(entry.first, entry.second) << "\n";
     return bool(out.flush());
   }
 };
