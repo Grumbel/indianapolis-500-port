@@ -19,6 +19,48 @@ uint32_t rgb(uint16_t c) {
   return uint32_t((c >> 8) & 15) * 17 << 16 | uint32_t((c >> 4) & 15) * 17 << 8 | uint32_t(c & 15) * 17;
 }
 
+const uint64_t* lores_nibble_masks() {
+  static const std::array<uint64_t, 16> table = [] {
+    std::array<uint64_t, 16> t{};
+    for (int n = 0; n < 16; ++n) {
+      uint8_t b[8] = {};
+      for (int i = 0; i < 4; ++i)
+        if (n & (8 >> i)) b[i * 2] = b[i * 2 + 1] = 1;
+      std::memcpy(&t[size_t(n)], b, 8);
+    }
+    return t;
+  }();
+  return table.data();
+}
+
+const uint32_t* hires_nibble_masks() {
+  static const std::array<uint32_t, 16> table = [] {
+    std::array<uint32_t, 16> t{};
+    for (int n = 0; n < 16; ++n) {
+      uint8_t b[4] = {};
+      for (int i = 0; i < 4; ++i)
+        if (n & (8 >> i)) b[i] = 1;
+      std::memcpy(&t[size_t(n)], b, 4);
+    }
+    return t;
+  }();
+  return table.data();
+}
+
+inline void or_u64(uint8_t* dst, uint64_t mask) {
+  uint64_t v;
+  std::memcpy(&v, dst, 8);
+  v |= mask;
+  std::memcpy(dst, &v, 8);
+}
+
+inline void or_u32(uint8_t* dst, uint32_t mask) {
+  uint32_t v;
+  std::memcpy(&v, dst, 4);
+  v |= mask;
+  std::memcpy(dst, &v, 4);
+}
+
 }  // namespace
 
 void Machine::copper_restart(uint32_t address) {
@@ -114,20 +156,56 @@ void Machine::render_line() {
 
   LineInfo info{bpl_pt_[0], active ? planes : 0, {}};
   static thread_local uint8_t pix[BEAM_W + 64];
-  std::memset(pix, 0, sizeof pix);
   if (active) {
+    std::memset(pix, 0, sizeof pix);
     int words = hires ? ((ddfstop - ddfstrt) / 8 + 1) * 2 : (ddfstop - ddfstrt) / 8 + 1;
     int x0 = (ddfstrt * 2 + (hires ? 9 : 17)) * 2;
-    int step = hires ? 1 : 2;
     int scroll[2] = {(reg(0x102) & 15) * 2, ((reg(0x102) >> 4) & 15) * 2};
-    for (int p = 0; p < planes; ++p) {
-      int x = x0 + scroll[p & 1];
-      for (int w = 0; w < words; ++w, bpl_pt_[size_t(p)] += 2) {
-        uint16_t data = read16(bpl_pt_[size_t(p)]);
-        for (int b = 0; b < 16; ++b, x += step) {
-          if (!(data & (0x8000 >> b)) || x + 1 >= BEAM_W) continue;
-          pix[x] |= uint8_t(1 << p);
-          if (step == 2) pix[x + 1] |= uint8_t(1 << p);
+    if (!hires) {
+      const uint64_t* nib = lores_nibble_masks();
+      for (int p = 0; p < planes; ++p) {
+        int x = x0 + scroll[p & 1];
+        const uint8_t bit = uint8_t(1 << p);
+        for (int w = 0; w < words; ++w, bpl_pt_[size_t(p)] += 2, x += 32) {
+          const uint16_t data = read16(bpl_pt_[size_t(p)]);
+          if (!data) continue;
+          if (x + 31 < BEAM_W) {
+            uint8_t* dst = pix + x;
+            or_u64(dst, nib[(data >> 12) & 15] * bit);
+            or_u64(dst + 8, nib[(data >> 8) & 15] * bit);
+            or_u64(dst + 16, nib[(data >> 4) & 15] * bit);
+            or_u64(dst + 24, nib[data & 15] * bit);
+          } else {
+            for (int b = 0; b < 16; ++b) {
+              const int px = x + b * 2;
+              if (!(data & (0x8000 >> b)) || px + 1 >= BEAM_W) continue;
+              pix[px] |= bit;
+              pix[px + 1] |= bit;
+            }
+          }
+        }
+      }
+    } else {
+      const uint32_t* nib = hires_nibble_masks();
+      for (int p = 0; p < planes; ++p) {
+        int x = x0 + scroll[p & 1];
+        const uint8_t bit = uint8_t(1 << p);
+        for (int w = 0; w < words; ++w, bpl_pt_[size_t(p)] += 2, x += 16) {
+          const uint16_t data = read16(bpl_pt_[size_t(p)]);
+          if (!data) continue;
+          if (x + 16 < BEAM_W) {
+            uint8_t* dst = pix + x;
+            or_u32(dst, nib[(data >> 12) & 15] * bit);
+            or_u32(dst + 4, nib[(data >> 8) & 15] * bit);
+            or_u32(dst + 8, nib[(data >> 4) & 15] * bit);
+            or_u32(dst + 12, nib[data & 15] * bit);
+          } else {
+            for (int b = 0; b < 16; ++b) {
+              const int px = x + b;
+              if (!(data & (0x8000 >> b)) || px + 1 >= BEAM_W) continue;
+              pix[px] |= bit;
+            }
+          }
         }
       }
     }
@@ -166,41 +244,95 @@ void Machine::render_line() {
     uint16_t con2 = reg(0x104);
     int pf1_pri = con2 & 7, pf2_pri = (con2 >> 3) & 7;
     size_t next = 0;
-    uint16_t ham_color = pal[0];
-    // Start left of the visible part for the HAM and colour change history.
-    for (int x = std::min(first, FB_HSTART * 2); x < (FB_HSTART * 2 + FB_W); ++x) {
-      while (next < color_writes_.size() && color_writes_[next].hx * 2 <= x) {
-        pal[color_writes_[next].index] = color_writes_[next].value;
-        ++next;
-      }
-      bool inside = window && x >= first && x < last;
-      uint8_t c = inside ? pix[x] : 0;
-      uint16_t color;
-      int behind = pf2_pri;  // sprite pairs below this number are in front
-      if (ham && planes >= 5 && !hires) {
-        int v = c & 15;
-        switch (c >> 4) {
-          case 0: ham_color = pal[size_t(v)]; break;
-          case 1: ham_color = uint16_t((ham_color & 0xFF0) | v); break;
-          case 2: ham_color = uint16_t((ham_color & 0x0FF) | v << 8); break;
-          case 3: ham_color = uint16_t((ham_color & 0xF0F) | v << 4); break;
+    const int vis_start = FB_HSTART * 2, vis_end = vis_start + FB_W;
+    if (!ham && !dpf && planes <= 5) {
+      uint32_t pal_rgb[32];
+      for (int i = 0; i < 32; ++i) pal_rgb[i] = rgb(pal[size_t(i)]);
+      int x = std::min(first, vis_start);
+      const bool win_ok = window && first < last;
+      while (x < vis_end) {
+        while (next < color_writes_.size() && color_writes_[next].hx * 2 <= x) {
+          const ColorWrite& cw = color_writes_[next++];
+          pal[cw.index] = cw.value;
+          pal_rgb[cw.index] = rgb(cw.value);
         }
-        color = ham_color;
-      } else if (dpf) {
-        int pf1 = (c & 1) | ((c >> 1) & 2) | ((c >> 2) & 4);
-        int pf2 = ((c >> 1) & 1) | ((c >> 2) & 2) | ((c >> 3) & 4);
-        bool front2 = pf2 && ((con2 & 0x40) || !pf1);
-        color = pal[size_t(front2 ? pf2 + 8 : pf1)];
-        if (!front2) behind = pf1_pri;
-      } else if (c & 32) {  // extra half-brite
-        color = uint16_t((pal[c & 31] >> 1) & 0x777);
-      } else {
-        color = pal[c];
+        const int span_end = next < color_writes_.size() ? std::min(color_writes_[next].hx * 2, vis_end) : vis_end;
+        const int lo = std::max(x, vis_start);
+        if (lo < span_end) {
+          if (!win_ok) {
+            std::fill(out + (lo - vis_start), out + (span_end - vis_start), pal_rgb[0]);
+          } else {
+            const int in_lo = std::clamp(first, lo, span_end);
+            const int in_hi = std::clamp(last, lo, span_end);
+            if (lo < in_lo) std::fill(out + (lo - vis_start), out + (in_lo - vis_start), pal_rgb[0]);
+            if (in_lo < in_hi) {
+              uint32_t* o = out + (in_lo - vis_start);
+              const int count = in_hi - in_lo;
+              if (!active && !any_sprite) {
+                std::fill(o, o + count, pal_rgb[0]);
+              } else if (!any_sprite) {
+                const uint8_t* p = pix + in_lo;
+                for (int i = 0; i < count; ++i) o[i] = pal_rgb[p[i]];
+              } else if (!active) {
+                const uint8_t* sp = spr + in_lo;
+                for (int i = 0; i < count; ++i) {
+                  const uint8_t s = sp[i];
+                  o[i] = s ? (pal_rgb[s] | 0xFF000000u) : pal_rgb[0];
+                }
+              } else {
+                const uint8_t* p = pix + in_lo;
+                const uint8_t* sp = spr + in_lo;
+                const uint8_t* spp = spr_pair + in_lo;
+                for (int i = 0; i < count; ++i) {
+                  const uint8_t c = p[i];
+                  const uint8_t s = sp[i];
+                  if (s && (c == 0 || spp[i] < pf2_pri)) o[i] = pal_rgb[s] | 0xFF000000u;
+                  else o[i] = pal_rgb[c];
+                }
+              }
+            }
+            if (in_hi < span_end) std::fill(out + (in_hi - vis_start), out + (span_end - vis_start), pal_rgb[0]);
+          }
+        }
+        x = span_end;
       }
-      bool sprite = any_sprite && inside && spr[x] && (c == 0 || spr_pair[x] < behind);
-      if (sprite) color = pal[spr[x]];
-      int fx = x - FB_HSTART * 2;
-      if (fx >= 0) out[fx] = rgb(color) | (sprite ? 0xFF000000u : 0u);
+    } else {
+      uint16_t ham_color = pal[0];
+      // Start left of the visible part for the HAM and colour change history.
+      for (int x = std::min(first, vis_start); x < vis_end; ++x) {
+        while (next < color_writes_.size() && color_writes_[next].hx * 2 <= x) {
+          pal[color_writes_[next].index] = color_writes_[next].value;
+          ++next;
+        }
+        bool inside = window && x >= first && x < last;
+        uint8_t c = inside && active ? pix[x] : 0;
+        uint16_t color;
+        int behind = pf2_pri;  // sprite pairs below this number are in front
+        if (ham && planes >= 5 && !hires) {
+          int v = c & 15;
+          switch (c >> 4) {
+            case 0: ham_color = pal[size_t(v)]; break;
+            case 1: ham_color = uint16_t((ham_color & 0xFF0) | v); break;
+            case 2: ham_color = uint16_t((ham_color & 0x0FF) | v << 8); break;
+            case 3: ham_color = uint16_t((ham_color & 0xF0F) | v << 4); break;
+          }
+          color = ham_color;
+        } else if (dpf) {
+          int pf1 = (c & 1) | ((c >> 1) & 2) | ((c >> 2) & 4);
+          int pf2 = ((c >> 1) & 1) | ((c >> 2) & 2) | ((c >> 3) & 4);
+          bool front2 = pf2 && ((con2 & 0x40) || !pf1);
+          color = pal[size_t(front2 ? pf2 + 8 : pf1)];
+          if (!front2) behind = pf1_pri;
+        } else if (c & 32) {  // extra half-brite
+          color = uint16_t((pal[c & 31] >> 1) & 0x777);
+        } else {
+          color = pal[c];
+        }
+        bool sprite = any_sprite && inside && spr[x] && (c == 0 || spr_pair[x] < behind);
+        if (sprite) color = pal[spr[x]];
+        int fx = x - vis_start;
+        if (fx >= 0) out[fx] = rgb(color) | (sprite ? 0xFF000000u : 0u);
+      }
     }
     info.palette = pal;
     line_info_[size_t(fy)] = info;
