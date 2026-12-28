@@ -53,7 +53,7 @@ void Mesh::polygon(const std::vector<Vec3>& p, Style style, float w) {
     for (size_t k : {size_t(0), i - 1, i}) { v.at = p[k]; add(v); }
 }
 
-void Mesh::crowd(const std::vector<Vec3>& p, int pattern) {
+void Mesh::crowd(const std::vector<Vec3>& p, int pattern, uint8_t color, uint8_t from_session) {
   constexpr float TEXEL = 8;  // world units: a spectator is about one texel wide
   Vec3 n;
   for (size_t i = 2; i < p.size() && length(n) < 1; ++i) n = cross(p[i - 1] - p[0], p[i] - p[0]);
@@ -61,9 +61,11 @@ void Mesh::crowd(const std::vector<Vec3>& p, int pattern) {
   Vec3 across = std::abs(n.z) > 0.999f ? Vec3{1, 0, 0} : normalize(Vec3{-n.y, n.x, 0}), up = cross(n, across);
   if (up.z < 0) up = up * -1;
   Vertex v;
+  v.style.color = color;
   v.style.surface = Surface::Crowd;
   v.normal = v.smooth = n;
   v.pattern = uint8_t(pattern);
+  v.crowd = from_session;
   for (size_t i = 2; i < p.size(); ++i)
     for (size_t k : {size_t(0), i - 1, i}) {
       v.at = p[k];
@@ -112,7 +114,10 @@ enum : uint32_t { LISTS = 0x9CA78, COORDINATES = 0x8471A };  // a4 and a5
 // Handlers as offsets from LISTS: the first word of a command.
 enum : uint16_t {
   LINES_TRACK = 0x02E, LINES_DIR = 0x28A, FENCE = 0x3B8, QUADS = 0x4F0, PIT_BOXES = 0x570,
-  POLYGONS_TRACK = 0x710, POLYGONS_DIR = 0x800, CROWD_NEAR = 0x878, CROWD_PLAIN = 0x886, DITHER = 0x90A,
+  POLYGONS_TRACK = 0x710, POLYGONS_DIR = 0x800,
+  CROWD_NEAR = 0x878,   // $9d2f0: the pattern, except in practice
+  CROWD_PLAIN = 0x886,  // $9d2fe: the pattern only in a race
+  DITHER = 0x90A,
   DEFERRED = 0x002, DEFERRED_LIST = 0x012,
 };
 // Tables with a list for each of the 20 track sections: { priority, run list }.
@@ -258,7 +263,8 @@ private:
         style.alpha = 170;  // half of the pixels, but the gaps are smaller now
         w_.trees.polygon(v, style);
       } else if (handler == CROWD_NEAR || handler == CROWD_PLAIN) {
-        w_.solid.crowd(v, color == 0 ? 0 : color == 8 ? 1 : 2);
+        const int pattern = color == 0 ? 0 : color == 8 ? 1 : 2;
+        w_.solid.crowd(v, pattern, color, handler == CROWD_NEAR ? 1 : 2);
       } else {
         target_->polygon(v, style);
       }

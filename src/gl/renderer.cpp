@@ -107,7 +107,7 @@ const char* const SCENE_VERTEX = R"(layout(location = 0) in vec4 at;
 layout(location = 1) in vec4 other;  // w: side of a line
 layout(location = 2) in vec4 extra;  // u, v, layer, range
 layout(location = 3) in uvec4 style;  // color, alpha, surface, shade
-layout(location = 4) in uvec2 kind;   // kind, pattern
+layout(location = 4) in uvec4 kind;   // kind, pattern, crowd, unused
 layout(location = 5) in vec3 face_normal;
 layout(location = 6) in vec3 smooth_normal;
 uniform int lighting;       // 0 = off, 1 = flat, 2 = smooth
@@ -124,6 +124,7 @@ flat out vec3 v_face;
 out vec2 v_uv;
 flat out uvec4 v_style;
 flat out uint v_pattern;
+flat out uint v_crowd;
 flat out float v_shade;
 out float v_uncovered;
 flat out vec2 v_extra;
@@ -173,6 +174,7 @@ void main() {
   v_uv = extra.xy;
   v_style = uvec4(color, style.yzw);
   v_pattern = kind.y;
+  v_crowd = kind.z;
   v_extra = vec2(layer, extra.w);
   vec2 t = vec2(2.0 * p.x - (edges.x + edges.y) * p.z, 2.0 * p.y - (edges.z + edges.w) * p.z) / vec2(edges.y - edges.x, edges.w - edges.z);
   gl_Position = visible ? vec4(t, p.z - 2.0 * nearest, p.z) : vec4(0.0, 0.0, -2.0, 1.0);
@@ -184,6 +186,8 @@ flat in vec3 v_face;
 in vec2 v_uv;
 flat in uvec4 v_style;
 flat in uint v_pattern;
+flat in uint v_crowd;
+uniform int session;        // 0 practice, 1 qualifying, 2 race
 flat in float v_shade;
 in float v_uncovered;
 flat in vec2 v_extra;
@@ -236,8 +240,10 @@ void main() {
   float far = length(v_view), rise = dot(v_view, zenith) / far;
   uint surface = v_style.z;
   float mist = 1.0 - exp(-far / haze_distance);
-  if (surface == 1u) c = texture(crowd, vec3(v_uv, float(v_pattern))).rgb;
-  else if (surface == 2u) mist = 1.0 - exp(-max(eye_height, 1.0) / max(-rise, 1e-6) / haze_distance);
+  if (surface == 1u) {
+    // Practice leaves every stand plain. Qualifying keeps the nearer pattern.
+    if (int(v_crowd) <= session) c = texture(crowd, vec3(v_uv, float(v_pattern))).rgb;
+  } else if (surface == 2u) mist = 1.0 - exp(-max(eye_height, 1.0) / max(-rise, 1e-6) / haze_distance);
   else if (far > 5e4) mist = exp(-max(rise, 0.0) * 9.0);  // sky and clouds
   else if (surface == 4u && dot(v_uv, v_uv) > 1.0) discard;
   if (v_extra.y > 0.0) alpha *= smoothstep(v_extra.y, v_extra.y * 0.7, far);
@@ -446,7 +452,7 @@ Renderer::Buffer Renderer::buffer() {
   f.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), offset(offsetof(Vertex, other)));
   f.VertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), offset(offsetof(Vertex, u)));
   f.VertexAttribIPointer(3, 4, GL_UNSIGNED_BYTE, sizeof(Vertex), offset(offsetof(Vertex, style)));
-  f.VertexAttribIPointer(4, 2, GL_UNSIGNED_BYTE, sizeof(Vertex), offset(offsetof(Vertex, kind)));
+  f.VertexAttribIPointer(4, 4, GL_UNSIGNED_BYTE, sizeof(Vertex), offset(offsetof(Vertex, kind)));
   f.VertexAttribPointer(5, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), offset(offsetof(Vertex, normal)));
   f.VertexAttribPointer(6, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), offset(offsetof(Vertex, smooth)));
   return b;
@@ -600,6 +606,7 @@ void Renderer::draw_scene(const View& v, Look look, int width, const View* seat)
   constexpr float AMOUNT[] = {0, 0.65f, 0.85f}, DISTANCE[] = {1, 12000, 5000};
   f.Uniform4f(at("haze"), channel(16), channel(8), channel(0), AMOUNT[look.haze]);
   f.Uniform1f(at("haze_distance"), DISTANCE[look.haze]);
+  f.Uniform1i(at("session"), session_);
 
   vec("light", game::LIGHT);
   // White walls should stay white, more or less.
@@ -758,6 +765,7 @@ void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& 
   if (!scene) return;
   camera_ = snapshot->camera;
   steering_ = snapshot->steering;
+  session_ = snapshot->session;
   std::copy_n(snapshot->color, 2, own_color_);
   upload_world(capture);
   upload_palette(machine, *capture.world());

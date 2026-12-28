@@ -140,7 +140,7 @@ work on a flat screen, and what the renderer does instead:
 | No depth buffer; hand-made lists give the drawing order for each section, and leave out what is not visible from the track | everything at once, with a depth buffer |
 | Cars are pictures from 16 or 32 directions | the 3D model the pictures were made from (see above); only the wheels are rounder |
 | The ground is one infinite color; banking is only visible in the wall's shape, below which is a triangle fan to a point under the ground | a banked surface |
-| The crowd is a pattern fixed to the screen | the same pattern on the stands, 8 units per pixel |
+| The crowd is a pattern fixed to the screen. Practice draws the stands plain; qualifying keeps the pattern on some of them; a race has all of it (`$9d2f0` and `$9d2fe` test `$893e0`) | the same pattern on the stands, 8 units per pixel, with that choice |
 | Walls far away become a zigzag line between their upper and lower edge | the wall |
 | Lines (posts, wires, trunks) are one pixel wide at any distance | 2 units thick, fading out when thinner than a pixel |
 | Trees and smoke have every other pixel missing | half transparent |

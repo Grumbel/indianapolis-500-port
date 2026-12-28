@@ -124,6 +124,7 @@ void SceneCapture::begin_scene() {
   s->serial = ++serial_;
   s->tick = tick_ += uint64_t(std::clamp<int>(word(operand(REF_STATE)), 1, 60));
   s->cockpit = m_.read8(operand(REF_COCKPIT)) & 1;
+  s->session = uint8_t(m_.read16(code(0x893E0)));  // practice, qualifying or a race
   s->camera.at = {float(int16_t(c.d[0])), float(int16_t(c.d[1])), float(int16_t(c.d[2]))};
   s->camera.heading = angle(int(c.d[3]));
   s->camera.pitch = angle(int(c.d[4]));

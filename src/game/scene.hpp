@@ -49,6 +49,7 @@ struct Snapshot {
   uint64_t serial = 0;
   uint64_t tick = 0;     // simulation steps, 15 per second
   bool cockpit = false;  // seen by the driver, not a replay
+  uint8_t session = 2;   // $893e0: 0 practice, 1 qualifying, 2 race
   float steering = 0;    // angle of the player's front wheels, positive to the left
   uint8_t color[2] = {}; // of the player's car
   Camera camera;

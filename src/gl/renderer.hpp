@@ -127,6 +127,7 @@ private:
   bool in_car_ = false;                      // since prepare(): the original shows its cockpit
   bool cockpit_beside_ = false;              // since prepare(): it reaches the edges, maybe with a menu in front
   float steering_ = 0;
+  int session_ = 2;  // practice 0, qualifying 1, race 2; a race shows every stand
   uint8_t own_color_[2] = {};
   std::vector<game::Car> cars_;
   uint64_t world_serial_ = 0;

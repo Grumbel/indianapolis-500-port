@@ -43,7 +43,9 @@ struct Vertex {
   Style style;
   Vec3 normal, smooth;       // triangle: of its face, and averaged with its neighbors; either side can be in front
   uint8_t kind = 0;          // 0 = triangle, 1 = line, 2 = disc
-  uint8_t pattern = 0, pad[2] = {};
+  uint8_t pattern = 0;       // crowd texture
+  uint8_t crowd = 0;         // that texture is drawn from this session on ($893e0)
+  uint8_t pad = 0;
 };
 
 class Mesh {
@@ -53,7 +55,8 @@ public:
 
   void triangle(Vec3 a, Vec3 b, Vec3 c, Style style);
   void polygon(const std::vector<Vec3>& points, Style style, float w = 1);
-  void crowd(const std::vector<Vec3>& points, int pattern);
+  // `from_session`: 0 practice, 1 qualifying, 2 race. The pattern is drawn from then on.
+  void crowd(const std::vector<Vec3>& points, int pattern, uint8_t color, uint8_t from_session);
   void line(Vec3 a, Vec3 b, Style style, float thickness, float w = 1);
   void disc(Vec3 center, float radius, Style style);
   // Fills in the smooth normals: faces that meet in a point are averaged,
