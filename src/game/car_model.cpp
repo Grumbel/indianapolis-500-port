@@ -29,6 +29,21 @@ public:
     mesh.polygon(points, s);
   }
 
+  void tire_quad(Vec3 a, Vec3 b, Vec3 c, Vec3 d, float u0, float u1, float v0, float v1, uint8_t color, uint8_t shade = 255) {
+    Style s;
+    s.color = color;
+    s.shade = shade;
+    s.surface = Surface::Tire;
+    const size_t first = mesh.vertices.size();
+    mesh.polygon({a, b, c, d}, s);
+    const std::array<std::array<float, 2>, 4> uv = {{{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}}};
+    size_t v = first;
+    for (size_t k : {size_t(0), size_t(1), size_t(2), size_t(0), size_t(2), size_t(3)}) {
+      mesh.vertices[v].u = uv[k][0];
+      mesh.vertices[v++].v = uv[k][1];
+    }
+  }
+
   static constexpr float CONSOLE_TOP = 6.4f;
 
   // The levers beside the instruments in the original picture. A metal
@@ -112,6 +127,137 @@ public:
       band(out - bevel, hub * 0.22f, out - bevel * 0.4f, 0, GRAY);
     }
   }
+  // Detailed wheel for the player's 3D cockpit: crowned slick tread, textured
+  // sidewalls (with white racing markings in the shader), inner brake recess
+  // and outer alloy rim with spokes.
+  void own_wheel(const Wheel& w, float side) {
+    constexpr int N = 48;
+    const float in = side * w.inner, out = side * w.outer, mid = (in + out) * 0.5f;
+    const float hub = w.radius * w.hub, bevel = side * 0.7f, shoulder = w.radius - 0.5f;
+    const float crown = w.radius + 0.06f;
+    auto ring = [&](int i, float y, float r) {
+      const float a = float(i) * 2 * PI / N;
+      return Vec3{w.x + r * std::cos(a), y, w.radius + r * std::sin(a)};
+    };
+    for (int i = 0; i < N; ++i) {
+      const float u0 = float(i) / N, u1 = float(i + 1) / N;
+      auto band = [&](float y0, float r0, float y1, float r1, uint8_t color, uint8_t shade = 255) {
+        face({ring(i, y0, r0), ring(i + 1, y0, r0), ring(i + 1, y1, r1), ring(i, y1, r1)}, color, shade);
+      };
+      auto tband = [&](float y0, float r0, float v0, float y1, float r1, float v1, uint8_t color, uint8_t shade = 255) {
+        tire_quad(ring(i, y0, r0), ring(i + 1, y0, r0), ring(i + 1, y1, r1), ring(i, y1, r1), u0, u1, v0, v1, color, shade);
+      };
+      // Tread & shoulders (v in [0, 1]).
+      tband(in, shoulder, 0.0f, in + bevel, w.radius, 0.14f, GRAY);
+      tband(in + bevel, w.radius, 0.14f, mid, crown, 0.5f, GRAY);
+      tband(mid, crown, 0.5f, out - bevel, w.radius, 0.86f, GRAY);
+      tband(out - bevel, w.radius, 0.86f, out, shoulder, 1.0f, GRAY);
+      // Inner sidewall (v in [2, 3]) and recessed inner rim & brake rotor.
+      const float mid_r = (hub + shoulder) * 0.5f;
+      tband(in + side * 0.12f, hub, 2.0f, in, mid_r, 2.5f, GRAY);
+      tband(in, mid_r, 2.5f, in, shoulder, 3.0f, GRAY);
+      band(in + side * 0.12f, hub, in + side * 0.45f, hub * 0.90f, WHITE, 155);
+      band(in + side * 0.45f, hub * 0.90f, in + side * 1.4f, hub * 0.86f, GRAY, 120);
+      band(in + side * 1.4f, hub * 0.86f, in + side * 1.4f, hub * 0.35f, GRAY, 95);
+      band(in + side * 1.4f, hub * 0.35f, in + side * 1.1f, 0, BLACK);
+      // Outer sidewall (v in [2, 3]) and alloy rim with shader spokes (v in [4, 5]).
+      tband(out - side * 0.12f, hub, 2.0f, out, mid_r, 2.5f, GRAY);
+      tband(out, mid_r, 2.5f, out, shoulder, 3.0f, GRAY);
+      band(out - side * 0.12f, hub, out - bevel, hub * 0.86f, WHITE, 195);
+      tband(out - bevel, hub * 0.22f, 4.22f, out - bevel, hub * 0.86f, 5.0f, WHITE);
+      band(out - bevel, hub * 0.22f, out - bevel * 0.4f, 0, GRAY, 190);
+    }
+  }
+
+  // Blown/shredded tire: exposed bare alloy rim barrel with raised bead flanges
+  // and irregular torn rubber strips and frayed cords clinging around the rim.
+  void damaged_wheel(const Wheel& w, float side, int seed) {
+    constexpr int N = 32;
+    const float in = side * w.inner, out = side * w.outer;
+    const float hub = w.radius * w.hub, bevel = side * 0.7f;
+    const float rim_lip = hub * 1.04f, barrel = hub * 0.91f;
+    auto ring = [&](int i, float y, float r) {
+      const float a = float(i) * 2 * PI / N;
+      return Vec3{w.x + r * std::cos(a), y, w.radius + r * std::sin(a)};
+    };
+    auto hash = [seed](int i, int salt) {
+      uint32_t x = uint32_t((i + 17) * 73856093u ^ (seed + 3) * 19349663u ^ salt * 83492791u);
+      x ^= x >> 13;
+      x *= 0x5BD1E995u;
+      x ^= x >> 15;
+      return float(x & 0xFFFFu) / 65535.0f;
+    };
+    // Precompute ragged sidewall cuff radii (wrap cleanly at i == N).
+    float cuff_in[N + 1], cuff_out[N + 1];
+    for (int i = 0; i < N; ++i) {
+      cuff_in[i] = rim_lip + 0.15f + 0.65f * hash(i, 1);
+      cuff_out[i] = rim_lip + 0.15f + 0.65f * hash(i, 2);
+    }
+    cuff_in[N] = cuff_in[0];
+    cuff_out[N] = cuff_out[0];
+
+    for (int i = 0; i < N; ++i) {
+      const float u0 = float(i) / N, u1 = float(i + 1) / N;
+      auto band = [&](float y0, float r0, float y1, float r1, uint8_t color, uint8_t shade = 255) {
+        face({ring(i, y0, r0), ring(i + 1, y0, r0), ring(i + 1, y1, r1), ring(i, y1, r1)}, color, shade);
+      };
+      // Exposed metallic rim barrel with raised bead flanges.
+      band(in + side * 0.12f, rim_lip, in + side * 0.55f, rim_lip, WHITE, 165);
+      band(in + side * 0.55f, rim_lip, in + side * 1.05f, barrel, GRAY, 210);
+      band(in + side * 1.05f, barrel, out - side * 1.05f, barrel, GRAY, 175);
+      band(out - side * 1.05f, barrel, out - side * 0.55f, rim_lip, GRAY, 210);
+      band(out - side * 0.55f, rim_lip, out - side * 0.12f, rim_lip, WHITE, 175);
+      // Inner brake recess (scuffed dark rim on a blown tire).
+      band(in + side * 0.12f, rim_lip, in + side * 0.45f, hub * 0.90f, GRAY, 170);
+      band(in + side * 0.45f, hub * 0.90f, in + side * 1.4f, hub * 0.86f, GRAY, 115);
+      band(in + side * 1.4f, hub * 0.86f, in + side * 1.4f, hub * 0.35f, GRAY, 95);
+      band(in + side * 1.4f, hub * 0.35f, in + side * 1.1f, 0, BLACK);
+      // Outer alloy rim face (slightly scuffed).
+      band(out - side * 0.12f, rim_lip, out - bevel, hub * 0.86f, WHITE, 180);
+      tire_quad(ring(i, out - bevel, hub * 0.22f), ring(i + 1, out - bevel, hub * 0.22f),
+                ring(i + 1, out - bevel, hub * 0.86f), ring(i, out - bevel, hub * 0.86f), u0, u1, 4.22f, 5.0f, WHITE, 225);
+      band(out - bevel, hub * 0.22f, out - bevel * 0.4f, 0, GRAY, 180);
+
+      // Torn rubber sidewall cuffs clinging to the inner and outer rim beads.
+      const uint8_t cuff_shade = uint8_t(75 + int(hash(i, 3) * 45));
+      face({ring(i, in + side * 0.12f, hub * 0.98f), ring(i + 1, in + side * 0.12f, hub * 0.98f),
+            ring(i + 1, in + side * 0.05f, cuff_in[i + 1]), ring(i, in + side * 0.05f, cuff_in[i])}, GRAY, cuff_shade);
+      face({ring(i, out - side * 0.12f, hub * 0.98f), ring(i + 1, out - side * 0.12f, hub * 0.98f),
+            ring(i + 1, out - side * 0.05f, cuff_out[i + 1]), ring(i, out - side * 0.05f, cuff_out[i])}, GRAY, cuff_shade);
+
+      // Irregular shredded rubber flaps & frayed steel-cord strips across the rim.
+      // Leave roughly a quarter of the rim bare metal so the blowout reads clearly.
+      const float r_pick = hash(i, 4);
+      if (r_pick > 0.26f) {
+        const float span0 = hash(i, 5) * 0.45f;
+        const float span1 = 0.55f + hash(i, 6) * 0.45f;
+        const float y0 = in + (out - in) * span0;
+        const float y1 = in + (out - in) * span1;
+        const float y_tip = y0 + (y1 - y0) * (0.25f + 0.5f * hash(i, 7));
+        const float peak = rim_lip + (w.radius - rim_lip) * (0.40f + 0.50f * hash(i, 8));
+        const float a0 = (float(i) + 0.05f) * 2 * PI / N;
+        const float a1 = (float(i) + 0.95f) * 2 * PI / N;
+        const float a_tip = (float(i) + 0.2f + 0.6f * hash(i, 9)) * 2 * PI / N;
+        const Vec3 b0{w.x + rim_lip * std::cos(a0), y0, w.radius + rim_lip * std::sin(a0)};
+        const Vec3 b1{w.x + rim_lip * std::cos(a0), y1, w.radius + rim_lip * std::sin(a0)};
+        const Vec3 b2{w.x + rim_lip * std::cos(a1), y1, w.radius + rim_lip * std::sin(a1)};
+        const Vec3 b3{w.x + rim_lip * std::cos(a1), y0, w.radius + rim_lip * std::sin(a1)};
+        const Vec3 tip0{w.x + peak * std::cos(a_tip), y0 + (y_tip - y0) * 0.4f, w.radius + peak * std::sin(a_tip)};
+        const Vec3 tip1{w.x + peak * std::cos(a_tip), y1 + (y_tip - y1) * 0.4f, w.radius + peak * std::sin(a_tip)};
+        const uint8_t rubber = r_pick > 0.65f ? GRAY : BLACK;
+        const uint8_t shade = uint8_t(85 + int(hash(i, 10) * 60));
+        face({b0, b1, tip1, tip0}, rubber, shade);
+        face({b3, b2, tip1, tip0}, BLACK);
+        face({b0, b3, tip0}, GRAY, shade);
+        face({b1, b2, tip1}, GRAY, shade);
+        // Frayed light-gray cord/belt edge on taller shreds, echoing the original's tattered look.
+        if (peak > rim_lip + (w.radius - rim_lip) * 0.56f) {
+          const Vec3 cord{w.x + (peak + 0.26f) * std::cos(a_tip), y_tip, w.radius + (peak + 0.26f) * std::sin(a_tip)};
+          face({tip0, tip1, cord}, WHITE, 190);
+        }
+      }
+    }
+  }
 };
 
 }  // namespace
@@ -167,10 +313,12 @@ Mesh car_mesh() {
   return b.mesh;
 }
 
-Vec3 front_wheel(int side) {
-  const Wheel& w = WHEELS[0];
-  return {w.x, (side ? 1.0f : -1.0f) * (w.inner + w.outer) / 2, w.radius};
+Vec3 wheel_center(int wheel) {
+  const Wheel& w = WHEELS[wheel / 2];
+  return {w.x, (wheel & 1 ? 1.0f : -1.0f) * (w.inner + w.outer) / 2, w.radius};
 }
+
+float wheel_radius(int wheel) { return WHEELS[wheel / 2].radius; }
 
 Vec3 mirror_center(int side) {
   return {18.4f, side ? 12.1f : -12.1f, 9.9f + GLASS_HALF_H};
@@ -259,9 +407,8 @@ OwnCar own_car() {
     b.face({wing_front, wing_rear, other(wing_rear), other(wing_front)}, SECOND);
     b.face({wing_front, wing_rear, wing_low}, SECOND);
     b.face({{41.2f, s * 1.9f, 1.9f}, {39.6f, s * 1.5f, 4}, {36.9f, s * 14.8f, 2.9f}, {41, s * 15.7f, 1.8f}}, SECOND);
-    b.wheel(WHEELS[1], s);
     // Front suspension: two flat arms.
-    const Vec3 hub = front_wheel(s > 0);
+    const Vec3 hub = wheel_center(s > 0 ? 1 : 0);
     b.face({{29, s * 3, 6.5f}, {27.8f, s * 3.5f, 6.8f}, {25.3f, hub.y, 7.2f}, {26, hub.y, 7.2f}}, BLACK);
     b.face({{23, s * 6, 7}, {22, s * 6.5f, 7}, {25, hub.y, 7.2f}, {25.7f, hub.y, 7.2f}}, BLACK);
 
@@ -286,15 +433,29 @@ OwnCar own_car() {
   b.face({{-36.6f, 0, 15.7f}, {-41, 0, 16}, {-37.6f, 0, 4.9f}, {-33.4f, 0, 6.6f}}, SECOND);
 
   own.body = std::move(b.mesh);
-  for (int side = 0; side < 2; ++side) {
-    Builder w;
-    w.wheel(WHEELS[0], side ? 1.0f : -1.0f);
-    for (Vertex& v : w.mesh.vertices) v.at = v.at - front_wheel(side);
-    own.wheel[side] = std::move(w.mesh);
+  for (int i = 0; i < WHEEL_COUNT; ++i) {
+    const Wheel& spec = WHEELS[i / 2];
+    const float side = (i & 1) ? 1.0f : -1.0f;
+    const Vec3 center = wheel_center(i);
+    Builder intact, damaged;
+    intact.own_wheel(spec, side);
+    for (Vertex& v : intact.mesh.vertices) v.at = v.at - center;
+    own.wheel[i] = std::move(intact.mesh);
+
+    damaged.damaged_wheel(spec, side, i + 1);
+    for (Vertex& v : damaged.mesh.vertices) v.at = v.at - center;
+    own.damaged_wheel[i] = std::move(damaged.mesh);
   }
-  for (Mesh* m : {&own.body, &own.wheel[0], &own.wheel[1], &own.mirror[0], &own.mirror[1]}) {
-    for (Vertex& v : m->vertices) v.kind = 3;
-    m->smooth(0.9f);
+  auto finish = [](Mesh& m, float crease) {
+    for (Vertex& v : m.vertices) v.kind = 3;
+    m.smooth(crease);
+  };
+  finish(own.body, 0.9f);
+  for (int i = 0; i < 2; ++i) finish(own.mirror[i], 0.9f);
+  for (int i = 0; i < WHEEL_COUNT; ++i) {
+    finish(own.wheel[i], 0.9f);
+    // Keep torn rubber edges crisp on damaged tires.
+    finish(own.damaged_wheel[i], 0.45f);
   }
   return own;
 }

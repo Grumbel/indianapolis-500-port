@@ -15,12 +15,15 @@ Mesh car_mesh();
 
 // Where the model's axes are in the world.
 // The player's car as the driver sees it from inside, for headsets: the same model
-// with an open cockpit and instruments. Front wheels and mirrors (left, right) can
-// turn, so they are apart, with their center at the origin.
-struct OwnCar { Mesh body, wheel[2], mirror[2]; };
+// with an open cockpit and instruments. All four wheels (front-left, front-right,
+// rear-left, rear-right) and mirrors (left, right) are apart, with their center at
+// the origin, so they can steer, spin and show tire damage.
+constexpr int WHEEL_COUNT = 4;
+struct OwnCar { Mesh body, wheel[WHEEL_COUNT], damaged_wheel[WHEEL_COUNT], mirror[2]; };
 OwnCar own_car();
 constexpr Vec3 DRIVER{7, 0, CAR_HEIGHT};  // the eyes, in the model
-Vec3 front_wheel(int side);               // center of the left (0) and right (1) one
+Vec3 wheel_center(int wheel);             // center of each wheel (0 FL, 1 FR, 2 RL, 3 RR)
+float wheel_radius(int wheel);            // outer radius of an intact tire
 // The mirrors' glass faces backward, GLASS_X in front of the center.
 constexpr float GLASS_X = -0.06f, GLASS_HALF_W = 2.5f, GLASS_HALF_H = GLASS_HALF_W * 18 / 40;
 Vec3 mirror_center(int side);

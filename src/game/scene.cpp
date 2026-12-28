@@ -3,9 +3,11 @@
 
 #include "game/scene.hpp"
 
+#include "game/car_model.hpp"
 #include "game/locate.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace game {
 
@@ -43,6 +45,8 @@ constexpr Hook HOOKS[] = {
 enum : uint32_t {
   REF_BUFFER = 0x944BC,        // pointer to the screen being drawn
   REF_STEERING = 0x895E6,
+  REF_DAMAGE = 0x89786,        // $92718: bits 0 RF, 1 RR, 2 LR, 3 LF
+  REF_WHEEL_SPEEDS = 0x8ABD2,  // $925b8..$925be: LR, RR, LF, RF forward velocity (256 = 2 units/step)
   REF_STATE = 0x88E5A,         // copy of the simulation's state; first word: steps since the last picture
   REF_COCKPIT = 0x88E00,       // flags of the picture; bit 0: driver's view
   REF_CARS = 0xA8FE0,          // the player's car, first of a linked list
@@ -79,6 +83,8 @@ void SceneCapture::detach() {
   world_.reset();
   current_ = nullptr;
   scenes_[0] = scenes_[1] = Scene{};
+  wheel_turns_.fill(0);
+  streak_turns_.fill(0);
   m_.clear_hooks(this);
   m_.watch_size = 0;
 }
@@ -122,7 +128,8 @@ void SceneCapture::begin_scene() {
   const m68k::Cpu& c = m_.cpu;
   auto s = std::make_shared<Snapshot>();
   s->serial = ++serial_;
-  s->tick = tick_ += uint64_t(std::clamp<int>(word(operand(REF_STATE)), 1, 60));
+  const int steps = std::clamp<int>(word(operand(REF_STATE)), 1, 60);
+  s->tick = tick_ += uint64_t(steps);
   s->cockpit = m_.read8(operand(REF_COCKPIT)) & 1;
   s->session = uint8_t(m_.read16(code(0x893E0)));  // practice, qualifying or a race
   s->camera.at = {float(int16_t(c.d[0])), float(int16_t(c.d[1])), float(int16_t(c.d[2]))};
@@ -130,6 +137,29 @@ void SceneCapture::begin_scene() {
   s->camera.pitch = angle(int(c.d[4]));
   s->camera.roll = angle(int(c.d[5]));
   s->steering = angle(word(operand(REF_STEERING)));
+  if (s->cockpit) {
+    // Map $92718 bits (3 LF, 0 RF, 2 LR, 1 RR) and $925b8 words (LR, RR, LF, RF)
+    // to our wheel order: 0 FL, 1 FR, 2 RL, 3 RR.
+    constexpr uint8_t DMG_BIT[4] = {3, 0, 2, 1};
+    constexpr uint32_t SPD_OFF[4] = {4, 6, 0, 2};
+    const uint8_t fail = m_.read8(operand(REF_DAMAGE));
+    const uint32_t speeds = operand(REF_WHEEL_SPEEDS);
+    const double dt = double(steps) / 15.0;
+    // Matches physical rotation at low speed and saturates safely below Nyquist
+    // (12 cycles/s for 4 tread streaks = 0.20/frame at 60 Hz).
+    constexpr double MAX_VIS_REV_S = 3.0;
+    for (int i = 0; i < 4; ++i) {
+      if (fail & (1u << DMG_BIT[i])) s->damaged_wheels |= uint8_t(1u << i);
+      const double units_per_sec = double(word(speeds + SPD_OFF[i])) * (2.0 / 256.0) * 15.0;
+      const double rev_s = units_per_sec / (2.0 * double(PI) * double(wheel_radius(i)));
+      const double vis_rev_s = rev_s / (1.0 + std::abs(rev_s) / MAX_VIS_REV_S);
+      wheel_turns_[size_t(i)] += rev_s * dt;
+      streak_turns_[size_t(i)] += vis_rev_s * dt;
+      s->wheel_turns[size_t(i)] = wheel_turns_[size_t(i)];
+      s->streak_turns[size_t(i)] = streak_turns_[size_t(i)];
+      s->wheel_speed[size_t(i)] = float(rev_s);
+    }
+  }
   for (uint32_t i = 0; i < 2; ++i) s->color[i] = m_.read8(operand(REF_CARS) + CAR_COLORS + i) & 15;
   read_cars(*s);
   current_->snapshot = std::move(s);

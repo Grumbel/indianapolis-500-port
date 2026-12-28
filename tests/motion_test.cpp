@@ -71,8 +71,21 @@ void timeline() {
   check(std::abs(game::interpolate(a, b, 0.5f).camera.heading) > 3.1f, "angles take the short way");
   a.cars = {{7, 100, 50, 0, {}}};
   b.cars = {{7, 39500, 60, 0, {}}};
+  a.wheel_turns = {10.0, 10.0, 9.0, 9.0};
+  b.wheel_turns = {16.0, 16.0, 14.0, 14.0};
+  a.streak_turns = {1.0, 1.0, 1.0, 1.0};
+  b.streak_turns = {2.0, 2.0, 2.0, 2.0};
+  a.wheel_speed = {20.0f, 20.0f, 18.0f, 18.0f};
+  b.wheel_speed = {40.0f, 40.0f, 36.0f, 36.0f};
+  a.damaged_wheels = 0;
+  b.damaged_wheels = 0x03;
   const game::Snapshot m = game::interpolate(a, b, 0.5f);
   check(m.cars.size() == 1 && near(std::remainder(m.cars[0].position, game::LAP), 0, 1), "cars cross the end of the lap");
+  check(near(float(m.wheel_turns[0]), 13.0f, 1e-4f) && near(float(m.streak_turns[0]), 1.5f, 1e-4f) &&
+            near(m.wheel_speed[0], 30.0f, 1e-4f),
+        "wheel spin interpolates smoothly across revolutions");
+  check(game::interpolate(a, b, 0.25f).damaged_wheels == 0 && game::interpolate(a, b, 0.75f).damaged_wheels == 0x03,
+        "damaged wheel flags follow nearest snapshot");
 }
 }  // namespace
 

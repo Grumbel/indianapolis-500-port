@@ -239,6 +239,7 @@ uniform float haze_distance;
 uniform vec3 light;             // direction to the sun
 uniform sampler2D screen, mirrors;  // the game's picture, and what is behind the driver
 uniform bool sharp_mirrors;
+uniform vec4 tire_motion;       // spin turns, streak turns, blur [0..1], speed [0..1]
 uniform float sun;              // its strength, relative to the light from everywhere
 uniform vec3 right, up, forward;
 out vec4 color;
@@ -260,7 +261,7 @@ vec4 pixels(vec2 at, vec2 width) {
 void main() {
   vec2 scale = vec2(float(textureSize(screen, 0).x) / 320.0, 1.0);
   vec2 texel = v_uv * scale, texel_width = clamp(fwidth(texel), 1e-4, 1.0);
-  if (v_style.z >= 5u) {
+  if (v_style.z == 5u || v_style.z == 6u) {
     gl_FragDepth = min(gl_FragCoord.w * (1.0 + v_extra.x * 2e-6), 1.0);
     vec4 p = pixels(texel, texel_width);
     if (v_style.z == 6u && sharp_mirrors) {
@@ -285,6 +286,55 @@ void main() {
     if (haze.a > 0.0) mist = 1.0 - exp(-max(eye_height, 1.0) / max(-rise, 1e-6) / haze_distance);
   } else if (far > 5e4) mist = haze.a > 0.0 ? exp(-max(rise, 0.0) * 9.0) : 0.0;  // sky and clouds
   else if (surface == 4u && dot(v_uv, v_uv) > 1.0) discard;
+  else if (surface == 7u) {
+    const float TAU = 6.2831853;
+    float u_phys = v_uv.x + tire_motion.x;
+    float u_vis = v_uv.x + tire_motion.y;
+    float blur = tire_motion.z;
+    if (v_uv.y < 1.5) {
+      // Racing slick tread & shoulders: crisp rolling rubber texture at low speed,
+      // blending into Nyquist-safe staggered forward-rushing streaks at high speed.
+      float across = clamp(v_uv.y, 0.0, 1.0);
+      float edge = abs(across - 0.5) * 2.0;
+      float tread_mask = 1.0 - smoothstep(0.68, 0.96, edge);
+      float wear_band = 0.04 * cos(across * 18.85) - 0.03 * cos(across * 37.7);
+      float tone = mix(0.11, 0.48 + wear_band, tread_mask);
+      float lane = across * 7.0;
+      float l0 = floor(lane), lf = smoothstep(0.15, 0.85, fract(lane));
+      float p0 = fract(sin(l0 * 12.9898) * 43758.5453);
+      float p1 = fract(sin((l0 + 1.0) * 12.9898) * 43758.5453);
+      float g0 = sin(TAU * (u_phys * 7.0 + p0)) * 0.5 + sin(TAU * (u_phys * 17.0 - p0 * 2.3)) * 0.5;
+      float g1 = sin(TAU * (u_phys * 7.0 + p1)) * 0.5 + sin(TAU * (u_phys * 17.0 - p1 * 2.3)) * 0.5;
+      float grain = mix(g0, g1, lf);
+      float scuff = smoothstep(0.78, 0.98, cos(TAU * (u_phys * 2.0 + 0.15 * sin(across * 9.0)))) * 0.24;
+      float s0 = sin(TAU * (u_vis * 4.0 + p0)) * 0.65 + sin(TAU * (u_vis * 8.0 + p0 * 3.1)) * 0.35;
+      float s1 = sin(TAU * (u_vis * 4.0 + p1)) * 0.65 + sin(TAU * (u_vis * 8.0 + p1 * 3.1)) * 0.35;
+      float streak = mix(s0, s1, lf);
+      float glint = pow(max(streak, 0.0), 2.0) * (0.20 + 0.16 * tire_motion.w);
+      float detail = mix(grain * 0.19 + scuff, streak * (0.20 + 0.14 * tire_motion.w) + glint, blur);
+      c *= max(tone + detail * (0.25 + 0.75 * tread_mask), 0.04);
+    } else if (v_uv.y < 3.5) {
+      // Sidewall with two opposing white racing lettering arcs that blur into a spinning ring.
+      float r = clamp(v_uv.y - 2.0, 0.0, 1.0);
+      float band = smoothstep(0.35, 0.41, r) * (1.0 - smoothstep(0.64, 0.70, r));
+      float arc = fract(u_phys * 2.0);
+      float in_arc = smoothstep(0.08, 0.11, arc) * (1.0 - smoothstep(0.56, 0.59, arc));
+      float letters = smoothstep(-0.15, 0.15, sin(TAU * arc * 16.0));
+      float crisp = in_arc * (0.25 + 0.75 * letters);
+      float blurred = 0.34 + 0.16 * sin(TAU * u_vis * 3.0);
+      vec3 white = texelFetch(palette, ivec2(15, row), 0).rgb;
+      c = mix(c * (0.12 + 0.08 * sin(r * 3.14159)), white * 0.78, band * mix(crisp, blurred, blur));
+    } else {
+      // Outer alloy rim face with 5 spokes that blur into a spun metallic disc.
+      float r = clamp(v_uv.y - 4.0, 0.0, 1.0);
+      float spoke = smoothstep(0.15, 0.45, cos(TAU * u_phys * 5.0));
+      float rim_ring = smoothstep(0.76, 0.86, r);
+      float hub_ring = 1.0 - smoothstep(0.24, 0.32, r);
+      float crisp = mix(0.22, 0.90, spoke);
+      float blurred = 0.56 + 0.06 * sin(TAU * u_vis * 5.0);
+      c *= max(max(rim_ring, hub_ring) * 0.90, mix(crisp, blurred, blur));
+    }
+  }
   if (surface != 2u && far <= 5e4 && haze.a > 0.0) mist = 1.0 - exp(-far / haze_distance);
   if (v_extra.y > 0.0) alpha *= smoothstep(v_extra.y, v_extra.y * 0.7, far);
   if (alpha <= 0.0) discard;
@@ -340,7 +390,7 @@ vec4 texel(ivec2 p) {
   return premultiplied ? c : vec4(c.rgb * c.a, c.a);
 }
 void main() {
-  if (picture) { color = vec4(texture(screen, uv).rgb, 1.0); return; }
+  if (picture) { color = premultiplied ? texture(screen, uv) : vec4(texture(screen, uv).rgb, 1.0); return; }
   vec2 at = uv * vec2(textureSize(screen, 0)), width = clamp(fwidth(at), 1e-4, 1.0);
   vec2 corner = floor(at + 0.5);
   vec2 f = clamp((at - corner) / width + 0.5, 0.0, 1.0);
@@ -445,6 +495,7 @@ Renderer::SceneUniforms Renderer::scene_uniforms(unsigned p) const {
   u.light = at("light");
   u.sharp_mirrors = at("sharp_mirrors");
   u.sun = at("sun");
+  u.tire_motion = at("tire_motion");
   return u;
 }
 
@@ -502,6 +553,8 @@ Renderer::Renderer(int samples) : samples_(samples) {
   screen_tex_.id = texture();
   palette_tex_.id = texture();
   menu_tex_.id = texture();
+  f.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  f.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   for (Tex& t : side_tex_) t.id = texture();
   crowd_tex_ = texture(GL_TEXTURE_2D_ARRAY);
   f.TexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
@@ -533,7 +586,8 @@ Renderer::Renderer(int samples) : samples_(samples) {
     return r;
   };
   own_body_ = add(own.body);
-  for (int i = 0; i < 2; ++i) own_wheel_[i] = add(own.wheel[i]);
+  for (int i = 0; i < game::WHEEL_COUNT; ++i) own_wheel_[i] = add(own.wheel[i]);
+  for (int i = 0; i < game::WHEEL_COUNT; ++i) own_damaged_wheel_[i] = add(own.damaged_wheel[i]);
   for (int i = 0; i < 2; ++i) own_mirror_[i] = add(own.mirror[i]);
   f.BufferData(GL_ARRAY_BUFFER, GLsizeiptr(parts.size() * sizeof(game::Vertex)), parts.data(), GL_STATIC_DRAW);
   f.BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -833,20 +887,49 @@ void Renderer::draw_own_car(const View& seat, Look look, bool aimed_mirrors) {
     draw(own_mirror_[i]);
   }
   f.Disable(GL_BLEND);
-  f.UseProgram(scene_opaque_program_);
-  f.Uniform1i(scene_opaque_u_.lighting, look.lighting);
-  f.Uniform1f(scene_opaque_u_.sun, 0.75f);
-  f.Uniform2ui(scene_opaque_u_.car_color, own_color_[0], own_color_[1]);
-  f.Uniform1i(scene_opaque_u_.car_shadow, 0);
-  const float c = std::cos(steering_), s = std::sin(steering_);
-  for (int i = 0; i < 2; ++i) {
-    const game::Vec3 hub = game::front_wheel(i);
+  const float cs = std::cos(steering_), ss = std::sin(steering_);
+  auto wrap01 = [](double v) {
+    const double f = v - std::floor(v);
+    return float(f);
+  };
+  for (int i = 0; i < game::WHEEL_COUNT; ++i) {
+    const game::Vec3 hub = game::wheel_center(i);
+    const bool front = i < 2;
+    const bool damaged = (damaged_wheels_ & (1u << i)) != 0;
+    const float abs_rev = std::abs(wheel_speed_[size_t(i)]);
+    // Smoothly transition from crisp physical rotation (~10 mph) to motion blur (~60 mph).
+    const float t_blur = std::clamp((abs_rev - 2.5f) / 11.5f, 0.0f, 1.0f);
+    const float blur = t_blur * t_blur * (3.0f - 2.0f * t_blur);
+    const float speed_norm = std::clamp(abs_rev / 45.0f, 0.0f, 1.0f);
+
     game::Placement w = body;
     w.origin = body.origin + body.forward * hub.x + body.right * hub.y + body.up * hub.z;
-    w.forward = body.forward * c - body.right * s;
-    w.right = body.right * c + body.forward * s;
-    put(scene_opaque_u_, w);
-    draw(own_wheel_[i]);
+    if (front) {
+      w.forward = body.forward * cs - body.right * ss;
+      w.right = body.right * cs + body.forward * ss;
+    }
+    if (damaged) {
+      // Spin the shredded 3D wheel mesh physically around its axle, with a subtle
+      // mechanical wobble so the blown rim visibly limps and flaps as it rolls.
+      const float spin = wrap01(wheel_turns_[size_t(i)]) * 2.0f * game::PI;
+      const float wobble = 0.06f * std::sin(spin);
+      const float cw = std::cos(wobble), sw = std::sin(wobble);
+      const game::Vec3 right_w = w.right * cw + w.up * sw;
+      const game::Vec3 up_w = w.up * cw - w.right * sw;
+      const float ca = std::cos(spin), sa = std::sin(spin);
+      const game::Vec3 fwd = w.forward;
+      w.right = right_w;
+      w.forward = fwd * ca - up_w * sa;
+      w.up = up_w * ca + fwd * sa;
+      // The mesh itself already rotates by `spin`, so keep shader spoke angle at 0.
+      f.Uniform4f(scene_u_.tire_motion, 0.0f, wrap01(streak_turns_[size_t(i)]), blur, speed_norm);
+      put(scene_u_, w);
+      draw(own_damaged_wheel_[i]);
+    } else {
+      f.Uniform4f(scene_u_.tire_motion, wrap01(wheel_turns_[size_t(i)]), wrap01(streak_turns_[size_t(i)]), blur, speed_norm);
+      put(scene_u_, w);
+      draw(own_wheel_[i]);
+    }
   }
   f.Enable(GL_BLEND);
   f.Disable(GL_DEPTH_TEST);
@@ -926,6 +1009,10 @@ void Renderer::prepare(const Frame& frame, const game::Snapshot* snapshot, Look 
   if (!in_scene) return;
   camera_ = snapshot->camera;
   steering_ = snapshot->steering;
+  damaged_wheels_ = snapshot->damaged_wheels;
+  wheel_turns_ = snapshot->wheel_turns;
+  streak_turns_ = snapshot->streak_turns;
+  wheel_speed_ = snapshot->wheel_speed;
   session_ = snapshot->session;
   std::copy_n(snapshot->color, 2, own_color_);
   upload_world(*frame.world, frame.world_serial);
@@ -1181,7 +1268,7 @@ void Renderer::draw_panel(const Eye& e, unsigned tex, float distance, float left
   f.Uniform4f(panel_u_.panel, left, right, top, bottom);
   f.Uniform1f(panel_u_.panel_distance, distance);
   f.Uniform4f(panel_u_.part, part[0], part[1], part[2], part[3]);
-  f.Uniform1i(panel_u_.picture, tex == mirrors_tex_);
+  f.Uniform1i(panel_u_.picture, tex == mirrors_tex_ || tex == menu_tex_.id);
   f.Uniform1i(panel_u_.premultiplied, tex == menu_tex_.id);
   f.BindTexture(GL_TEXTURE_2D, tex);
   f.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);

@@ -70,6 +70,11 @@ Snapshot interpolate(const Snapshot& a, const Snapshot& b, float t) {
   s.camera.roll = mix_cyclic(a.camera.roll, b.camera.roll, t, 2 * PI);
 
   s.steering = a.steering + (b.steering - a.steering) * t;
+  for (size_t i = 0; i < 4; ++i) {
+    s.wheel_turns[i] = a.wheel_turns[i] + (b.wheel_turns[i] - a.wheel_turns[i]) * double(t);
+    s.streak_turns[i] = a.streak_turns[i] + (b.streak_turns[i] - a.streak_turns[i]) * double(t);
+    s.wheel_speed[i] = a.wheel_speed[i] + (b.wheel_speed[i] - a.wheel_speed[i]) * t;
+  }
 
   s.cars.clear();
   for (Car c : b.cars) {

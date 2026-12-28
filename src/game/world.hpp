@@ -22,6 +22,7 @@ enum class Surface : uint8_t {
   Disc,        // smoke: u and v run from -1 to 1
   Screen,      // the game's own picture: u and v in lores pixels
   Glass,       // of the mirrors, the same
+  Tire,        // spinning tire: u = around wheel [0,1], v = profile band
 };
 
 struct Style {

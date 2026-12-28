@@ -51,6 +51,11 @@ struct Snapshot {
   bool cockpit = false;  // seen by the driver, not a replay
   uint8_t session = 2;   // $893e0: 0 practice, 1 qualifying, 2 race
   float steering = 0;    // angle of the player's front wheels, positive to the left
+  // Player's wheels: 0 front-left, 1 front-right, 2 rear-left, 3 rear-right.
+  uint8_t damaged_wheels = 0;         // bit i set: tire i is blown/shredded
+  std::array<double, 4> wheel_turns{};   // cumulative physical revolutions, positive forward
+  std::array<double, 4> streak_turns{};  // Nyquist-safe visual revolutions for high-speed tread motion
+  std::array<float, 4> wheel_speed{};    // signed revolutions per second
   uint8_t color[2] = {}; // of the player's car
   Camera camera;
   std::vector<Car> cars;
@@ -109,6 +114,8 @@ private:
   Scene scenes_[2];
   Scene* current_ = nullptr;
   uint64_t serial_ = 0, tick_ = 0;
+  std::array<double, 4> wheel_turns_{};
+  std::array<double, 4> streak_turns_{};
 
   bool drawing_ = false;  // inside one of the scene drawing routines
   uint32_t return_pc_ = 0, return_sp_ = 0;

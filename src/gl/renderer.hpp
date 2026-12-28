@@ -99,6 +99,7 @@ private:
     int car_axes = -1, car_origin = -1, car_color = -1, car_shadow = -1;
     int session = -1, rows = -1, zenith = -1, eye_height = -1;
     int haze = -1, haze_distance = -1, light = -1, sharp_mirrors = -1, sun = -1;
+    int tire_motion = -1;
   };
   struct PanelUniforms {
     int eye = -1, right = -1, up = -1, forward = -1;
@@ -154,10 +155,14 @@ private:
   Range sky_, ground_, banking_, markings_, solid_, lines_, trees_;       // in world_
   Range moving_solid_, smoke_;               // in moving_
   Range car_range_;                          // in car_
-  Range own_body_, own_wheel_[2], own_mirror_[2];  // in own_
+  Range own_body_, own_wheel_[game::WHEEL_COUNT], own_damaged_wheel_[game::WHEEL_COUNT], own_mirror_[2];  // in own_
   bool in_car_ = false;                      // since prepare(): the original shows its cockpit
   bool cockpit_beside_ = false;              // since prepare(): it reaches the edges, maybe with a menu in front
   float steering_ = 0;
+  uint8_t damaged_wheels_ = 0;
+  std::array<double, game::WHEEL_COUNT> wheel_turns_{};
+  std::array<double, game::WHEEL_COUNT> streak_turns_{};
+  std::array<float, game::WHEEL_COUNT> wheel_speed_{};
   int session_ = 2;  // practice 0, qualifying 1, race 2; a race shows every stand
   uint8_t own_color_[2] = {};
   std::vector<game::Car> cars_;
