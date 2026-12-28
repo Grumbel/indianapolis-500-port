@@ -1421,7 +1421,7 @@ private:
     const std::string keep = menu_.message;
     menu_.pop();
     open_graphics();
-    menu_.focus("Headset");
+    menu_.focus("VR Headset");
     menu_.message = keep;
   }
 
@@ -1431,7 +1431,7 @@ private:
     if (!on) {
       if (context_) SDL_GL_MakeCurrent(win_, context_);
       vr_.reset();
-      message = "Headset off";
+      message = "VR Headset off";
     } else {
       const std::string error = start_headset();
       if (!error.empty()) {
@@ -1463,7 +1463,7 @@ private:
 #ifdef INDY89_OPENXR
       {
         MenuItem item;
-        item.text = "Headset";
+        item.text = "VR Headset";
         item.value = [this] { return std::string(vr_ ? "on" : "off"); };
         item.change = [this](int) { set_headset(!vr_); };
         page.items.push_back(std::move(item));

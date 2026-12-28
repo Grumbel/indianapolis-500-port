@@ -3,7 +3,7 @@
     indy89 --vr DISK
 
 The same switch is in the port's menu once the game is running: Graphics,
-Headset. On starts the session and off ends it. The game continues in the
+VR Headset. On starts the session and off ends it. The game continues in the
 window either way. The choice is for this run and is not kept.
 
 Needs a program built with the OpenXR loader (CMake says `OpenXR (--vr): ON`; the Nix

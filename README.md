@@ -72,7 +72,7 @@ without OpenGL.
 `indy89 --vr DISK` plays in a headset through OpenXR (SteamVR, Monado,
 WiVRn): look around freely from the driver's seat, with real depth. The port
 menu can start and stop that session after the game is running: Graphics,
-Headset. Ctrl+R or a press on the right
+VR Headset. Ctrl+R or a press on the right
 stick makes the present position of the head the driver's. See [docs/vr.md](docs/vr.md).
 
 [docs/simulation.md](docs/simulation.md) explains the physics and the other drivers,

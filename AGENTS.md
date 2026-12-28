@@ -27,7 +27,7 @@ Interceptor port, whose 68000 core and blitter logic are used here.
   `scene.*` reads camera, cars and smoke of each picture and tracks which pixels
   are 2D overlay; `timeline.*` interpolates; `car_model.*`; `track.hpp`.
   `src/gl/renderer.*` draws it all with OpenGL.
-- `src/gl/vr.*` – OpenXR session (`--vr`, or Graphics, Headset in the menu, docs/vr.md); `src/gl/view.hpp` has the
+- `src/gl/vr.*` – OpenXR session (`--vr`, or Graphics, VR Headset in the menu, docs/vr.md); `src/gl/view.hpp` has the
   geometry of the eyes. `vrshot` in a script tests it without a headset.
 - `docs/graphics.md` – the game's 3D graphics: formats, routines, addresses.
 - `docs/performance.md` – host time per frame on the R36S, and `--stats`.
