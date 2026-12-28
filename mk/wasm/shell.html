@@ -1,0 +1,193 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com> -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Emscripten shell. The game disk is not part of the page: the player
+     picks an ADF or ZIP, which is kept in this browser along with saves. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Indianapolis 500: The Simulation</title>
+  <style>
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: #10140f; color: #d5dcc8;
+      font-family: system-ui, sans-serif;
+      overflow: hidden;
+    }
+    #wrap {
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      height: 100%; gap: 0.6rem;
+    }
+    #slot {
+      width: min(96vw, calc(78vh * 4 / 3));
+      height: min(78vh, calc(96vw * 3 / 4));
+      background: #000;
+    }
+    #wrap:fullscreen #slot, #wrap:-webkit-full-screen #slot {
+      width: min(100vw, calc(100vh * 4 / 3));
+      height: min(100vh, calc(100vw * 3 / 4));
+    }
+    #wrap:fullscreen > :not(#slot), #wrap:-webkit-full-screen > :not(#slot) { display: none; }
+    canvas.emscripten {
+      display: block; background: #000;
+      width: 100% !important; height: 100% !important;
+      outline: none;
+    }
+    #status { font-size: 0.9rem; opacity: 0.85; min-height: 1.2em; text-align: center; }
+    #progress {
+      width: min(320px, 80vw); height: 6px;
+      background: #1c2418; border-radius: 3px; overflow: hidden;
+    }
+    #progress > div { height: 100%; width: 0%; background: #d8a030; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
+    .toolbar button, .toolbar label {
+      background: #243022; color: #d5dcc8;
+      border: 1px solid #4a5a40; border-radius: 4px;
+      padding: 0.35rem 0.75rem; cursor: pointer; font-size: 0.85rem;
+    }
+    .toolbar button:hover, .toolbar label:hover { background: #314030; }
+    #file { display: none; }
+    #help { font-size: 0.75rem; opacity: 0.7; text-align: center; line-height: 1.5; max-width: 40rem; padding: 0 1rem; }
+    kbd {
+      font-family: inherit; font-size: 0.7rem;
+      border: 1px solid #4a5a40; border-radius: 3px; padding: 0 0.25rem;
+    }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <div id="slot">
+      <canvas class="emscripten" id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+    </div>
+    <div id="status">Loading…</div>
+    <div id="progress"><div id="progress-bar"></div></div>
+    <div class="toolbar" id="picker" hidden>
+      <button type="button" id="btn-continue" hidden>Continue with the saved disk</button>
+      <label>Choose disk (ADF or ZIP)<input type="file" id="file" accept=".adf,.zip,application/zip"></label>
+      <button type="button" id="btn-fullscreen">Fullscreen</button>
+    </div>
+    <div id="help">
+      The original game disk is not included. Arrow keys or a gamepad drive;
+      <kbd>F12</kbd> opens the port menu, <kbd>F11</kbd> fills the screen.
+      The disk and saves stay in this browser for this address.
+    </div>
+  </div>
+  <script>
+    var statusElement = document.getElementById('status');
+    var progressBar = document.getElementById('progress-bar');
+    var savedDisk = null;
+
+    function toggleFullscreen() {
+      var wrap = document.getElementById('wrap');
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      } else {
+        (wrap.requestFullscreen || wrap.webkitRequestFullscreen).call(wrap);
+      }
+    }
+
+    function diskInStore() {
+      var names = [];
+      try { names = FS.readdir('/data'); } catch (e) { return null; }
+      for (var i = 0; i < names.length; i++) {
+        var n = names[i].toLowerCase();
+        if (n.endsWith('.adf') || n.endsWith('.zip')) return '/data/' + names[i];
+      }
+      return null;
+    }
+
+    function showPicker() {
+      savedDisk = diskInStore();
+      var again = document.getElementById('btn-continue');
+      again.hidden = !savedDisk;
+      document.getElementById('picker').hidden = false;
+      document.getElementById('progress').style.display = 'none';
+      statusElement.textContent = savedDisk
+        ? 'A disk from last time is in this browser, or choose another.'
+        : 'Choose the game disk, an ADF image or a ZIP file with one inside.';
+    }
+
+    function launch(path) {
+      document.getElementById('picker').hidden = true;
+      document.getElementById('help').style.display = 'none';
+      statusElement.textContent = '';
+      Module.callMain(['--save-dir', '/data', path]);
+      document.getElementById('canvas').focus();
+    }
+
+    function storeAndLaunch(name, bytes) {
+      var lower = name.toLowerCase();
+      var path = '/data/' + (lower.endsWith('.adf') ? 'disk.adf' : 'disk.zip');
+      FS.writeFile(path, bytes);
+      statusElement.textContent = 'Saving the disk in this browser…';
+      FS.syncfs(false, function(err) {
+        if (err) console.warn('indy500: storing the disk failed', err);
+        launch(path);
+      });
+    }
+
+    function prepareEnv() {
+      // Settings and the disk copy both live under the IDBFS mount.
+      ENV.XDG_CONFIG_HOME = '/data';
+      ENV.XDG_DATA_HOME = '/data';
+    }
+
+    function mountData() {
+      FS.mkdirTree('/data');
+      FS.mount(FS.filesystems.IDBFS, {}, '/data');
+      Module.addRunDependency('indy500-data');
+      FS.syncfs(true, function(err) {
+        if (err) console.warn('indy500: loading saves failed', err);
+        Module.removeRunDependency('indy500-data');
+        showPicker();
+      });
+    }
+
+    document.getElementById('btn-fullscreen').onclick = toggleFullscreen;
+    document.getElementById('btn-continue').onclick = function() { if (savedDisk) launch(savedDisk); };
+    document.getElementById('file').onchange = function(ev) {
+      var file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function() { storeAndLaunch(file.name, new Uint8Array(reader.result)); };
+      reader.readAsArrayBuffer(file);
+    };
+
+    var Module = {
+      preRun: [prepareEnv, mountData],
+      print: function(text) { console.log(text); },
+      printErr: function(text) { console.error(text); },
+      canvas: (function() {
+        var canvas = document.getElementById('canvas');
+        canvas.addEventListener('webglcontextlost', function(e) {
+          alert('WebGL was lost. Reload the page.');
+          e.preventDefault();
+        }, false);
+        return canvas;
+      })(),
+      setStatus: function(text) {
+        if (!text) return;
+        var m = text.match(/([^(]+)\((\d+(\.\d+)?)\/(\d+)\)/);
+        if (m) {
+          progressBar.style.width = (parseInt(m[2], 10) / parseInt(m[4], 10) * 100) + '%';
+          statusElement.textContent = m[1];
+        } else {
+          statusElement.textContent = text;
+        }
+      },
+      totalDependencies: 0,
+      monitorRunDependencies: function(left) {
+        this.totalDependencies = Math.max(this.totalDependencies, left);
+        Module.setStatus(left ? 'Preparing… (' + (this.totalDependencies - left) + '/' + this.totalDependencies + ')' : '');
+      }
+    };
+    Module.setStatus('Downloading…');
+    window.onerror = function() {
+      Module.setStatus('Something went wrong. See the JavaScript console.');
+    };
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>

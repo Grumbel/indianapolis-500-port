@@ -6,8 +6,14 @@
 #include "game/car_model.hpp"
 
 #include <SDL.h>
+#ifdef INDY500_GLES
+// ES 3.0, not the desktop headers: WebGL 2 and the R36S. ES 2.0's header
+// lacks texture arrays, integer attributes and the sized formats used below.
+#include <GLES3/gl3.h>
+#else
 #include <SDL_opengl.h>
 #include <SDL_opengl_glext.h>
+#endif
 
 #include <algorithm>
 #include <cstddef>
@@ -40,7 +46,7 @@ namespace {
   X(PFNGLTEXIMAGE3DPROC, TexImage3D) X(PFNGLGENERATEMIPMAPPROC, GenerateMipmap) X(PFNGLUSEPROGRAMPROC, UseProgram) \
   X(PFNGLVERTEXATTRIBIPOINTERPROC, VertexAttribIPointer) X(PFNGLVERTEXATTRIBPOINTERPROC, VertexAttribPointer)
 #define GL_FUNCTIONS_1(X) \
-  X(BindTexture) X(BlendFunc) X(Clear) X(ClearColor) X(GetFloatv) X(GetError) X(TexParameterf) X(ClearDepth) X(ColorMask) X(DepthFunc) X(DepthMask) X(DeleteTextures) X(Disable) X(DrawArrays) X(Enable) \
+  X(BindTexture) X(BlendFunc) X(Clear) X(ClearColor) X(GetFloatv) X(GetError) X(TexParameterf) X(ColorMask) X(DepthFunc) X(DepthMask) X(DeleteTextures) X(Disable) X(DrawArrays) X(Enable) \
   X(GenTextures) X(GetIntegerv) X(PixelStorei) X(ReadPixels) X(Scissor) X(StencilFunc) X(StencilOp) X(TexImage2D) X(TexParameteri) X(Viewport)
 
 struct Functions {
@@ -50,6 +56,19 @@ struct Functions {
 #define X(name) decltype(&::gl##name) name = nullptr;
   GL_FUNCTIONS_1(X)
 #undef X
+  // Desktop GL takes a double. ES only has glClearDepthf.
+#ifdef INDY500_GLES
+  void (*ClearDepthf)(float) = nullptr;
+#else
+  void (*ClearDepth)(double) = nullptr;
+#endif
+  void clear_depth(float z) const {
+#ifdef INDY500_GLES
+    ClearDepthf(z);
+#else
+    ClearDepth(z);
+#endif
+  }
   const char* load() {
 #define X(type, name) \
     if (!(name = reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name)))) return "gl" #name;
@@ -59,14 +78,32 @@ struct Functions {
     if (!(name = reinterpret_cast<decltype(name)>(SDL_GL_GetProcAddress("gl" #name)))) return "gl" #name;
     GL_FUNCTIONS_1(X)
 #undef X
+#ifdef INDY500_GLES
+    if (!(ClearDepthf = reinterpret_cast<void (*)(float)>(SDL_GL_GetProcAddress("glClearDepthf")))) return "glClearDepthf";
+#else
+    if (!(ClearDepth = reinterpret_cast<void (*)(double)>(SDL_GL_GetProcAddress("glClearDepth")))) return "glClearDepth";
+#endif
     return nullptr;
   }
 } f;
 
+// OpenGL ES 3.0 is this renderer's 3.3, with the version line and precision
+// spelled out. ES 2.0 is not: the shaders use integer attributes, texture
+// arrays, texelFetch and a fragment depth.
+const char* glsl_header(bool fragment) {
+#ifdef INDY500_GLES
+  return fragment
+             ? "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler2DArray;\n"
+             : "#version 300 es\nprecision highp float;\nprecision highp int;\n";
+#else
+  (void)fragment;
+  return "#version 330 core\n";
+#endif
+}
+
 // Reversed depth (1 at the near plane, 0 at infinity) in floating point keeps
 // its precision over the whole track.
-const char* const SCENE_VERTEX = R"(#version 330 core
-layout(location = 0) in vec4 at;
+const char* const SCENE_VERTEX = R"(layout(location = 0) in vec4 at;
 layout(location = 1) in vec4 other;  // w: side of a line
 layout(location = 2) in vec4 extra;  // u, v, layer, range
 layout(location = 3) in uvec4 style;  // color, alpha, surface, shade
@@ -141,8 +178,7 @@ void main() {
   gl_Position = visible ? vec4(t, p.z - 2.0 * nearest, p.z) : vec4(0.0, 0.0, -2.0, 1.0);
 })";
 
-const char* const SCENE_FRAGMENT = R"(#version 330 core
-in vec3 v_view;
+const char* const SCENE_FRAGMENT = R"(in vec3 v_view;
 in vec3 v_normal;
 flat in vec3 v_face;
 in vec2 v_uv;
@@ -219,16 +255,14 @@ void main() {
 })";
 
 // The emulated screen on top; its alpha is 0 where the scene shows.
-const char* const SCREEN_VERTEX = R"(#version 330 core
-out vec2 uv;
+const char* const SCREEN_VERTEX = R"(out vec2 uv;
 void main() {
   uv = vec2(gl_VertexID & 1, gl_VertexID >> 1);
   gl_Position = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
 })";
 
 // The same in front of a headset's eye.
-const char* const PANEL_VERTEX = R"(#version 330 core
-uniform vec3 eye, right, up, forward;
+const char* const PANEL_VERTEX = R"(uniform vec3 eye, right, up, forward;
 uniform vec4 edges;   // tangents: left, right, bottom, top
 uniform vec4 panel;   // left, right, top, bottom, in meters
 uniform float distance;
@@ -243,16 +277,14 @@ void main() {
   gl_Position = vec4(t, 0.0, p.z);
 })";
 
-const char* const SCREEN_FRAGMENT = R"(#version 330 core
-in vec2 uv;
+const char* const SCREEN_FRAGMENT = R"(in vec2 uv;
 uniform sampler2D screen;
 out vec4 color;
 void main() { color = texture(screen, uv); })";
 
 // Sharp pixels whose edges are as soft as a pixel of the output, so that they
 // do not flicker when the head moves. Writes premultiplied colors.
-const char* const PANEL_FRAGMENT = R"(#version 330 core
-in vec2 uv;
+const char* const PANEL_FRAGMENT = R"(in vec2 uv;
 uniform sampler2D screen;
 uniform bool premultiplied;
 uniform bool picture;  // no pixels to be seen: just filter it
@@ -285,15 +317,46 @@ uint32_t rgb(uint16_t c) {
   return uint32_t((c >> 8) & 15) * 17 << 16 | uint32_t((c >> 4) & 15) * 17 << 8 | uint32_t(c & 15) * 17;
 }
 
+// Pictures are kept as 0xAARRGGBB. Desktop GL uploads that with BGRA; ES and
+// WebGL only take RGBA bytes, so the red and blue bytes are exchanged.
+void upload_rgba(int w, int h, const uint32_t* pixels) {
+#ifdef INDY500_GLES
+  std::vector<uint32_t> rgba;
+  const void* data = nullptr;
+  if (pixels) {
+    rgba.assign(pixels, pixels + size_t(w) * size_t(h));
+    for (uint32_t& c : rgba) c = (c & 0xFF00FF00u) | ((c & 0x00FF0000u) >> 16) | ((c & 0x000000FFu) << 16);
+    data = rgba.data();
+  }
+  f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+#else
+  f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+#endif
+}
+
+void upload_rgba_layers(int w, int h, int layers, const uint32_t* pixels) {
+#ifdef INDY500_GLES
+  std::vector<uint32_t> rgba(pixels, pixels + size_t(w) * size_t(h) * size_t(layers));
+  for (uint32_t& c : rgba) c = (c & 0xFF00FF00u) | ((c & 0x00FF0000u) >> 16) | ((c & 0x000000FFu) << 16);
+  f.TexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, w, h, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+#else
+  f.TexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, w, h, layers, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+#endif
+}
+
 }  // namespace
 
 unsigned Renderer::program(const char* vertex, const char* fragment) {
   unsigned p = f.CreateProgram();
-  char text[1024];
+  char text[4096];
   int good = 0;
-  for (auto [type, source] : {std::pair<GLenum, const char*>{GL_VERTEX_SHADER, vertex}, {GL_FRAGMENT_SHADER, fragment}}) {
-    unsigned s = f.CreateShader(type);
-    f.ShaderSource(s, 1, &source, nullptr);
+  const std::string vertex_source = std::string(glsl_header(false)) + vertex;
+  const std::string fragment_source = std::string(glsl_header(true)) + fragment;
+  const char* sources[] = {vertex_source.c_str(), fragment_source.c_str()};
+  const GLenum types[] = {GL_VERTEX_SHADER, GL_FRAGMENT_SHADER};
+  for (int i = 0; i < 2; ++i) {
+    unsigned s = f.CreateShader(types[i]);
+    f.ShaderSource(s, 1, &sources[i], nullptr);
     f.CompileShader(s);
     f.GetShaderiv(s, GL_COMPILE_STATUS, &good);
     if (!good) { f.GetShaderInfoLog(s, sizeof text, nullptr, text); error_ = text; }
@@ -342,7 +405,11 @@ Renderer::Renderer(int samples) : samples_(samples) {
   f.GetFloatv(0x84FF /* GL_MAX_TEXTURE_MAX_ANISOTROPY */, &anisotropy);
   f.GetError();  // not supported
   if (anisotropy > 1) f.TexParameterf(GL_TEXTURE_2D_ARRAY, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY */, std::min(anisotropy, 16.0f));
+  f.GetError();
+#ifndef INDY500_GLES
+  // Not in OpenGL ES. A little sharper than the mip chain on desktop.
   f.TexParameterf(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_LOD_BIAS, -0.8f);
+#endif
   f.GenVertexArrays(1, &empty_vao_);
   world_ = buffer();
   moving_ = buffer();
@@ -420,7 +487,7 @@ void Renderer::resize_mirrors(int w, int h) {
   mirrors_tex_ = texture();
   f.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
   f.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
+  upload_rgba(w, h, nullptr);
   f.BindFramebuffer(GL_FRAMEBUFFER, mirrors_resolved_.fbo);
   f.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mirrors_tex_, 0);
 }
@@ -483,7 +550,7 @@ void Renderer::upload_palette(const amiga::Machine& machine, const game::World& 
     for (size_t i = 0; i < 32; ++i) palette[y * 32 + i] = rgb(lines[y].palette[i]);
   f.ActiveTexture(GL_TEXTURE1);
   f.BindTexture(GL_TEXTURE_2D, palette_tex_);
-  f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 32, amiga::FB_H, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, palette.data());
+  upload_rgba(32, amiga::FB_H, palette.data());
 
   const auto middle = palette.begin() + (game::VIEW_TOP + game::VIEW_H / 2) * 32;
   const std::vector<uint32_t> now(middle, middle + 16);
@@ -495,8 +562,7 @@ void Renderer::upload_palette(const amiga::Machine& machine, const game::World& 
     for (uint8_t c : picture) pixels.push_back(now[c]);
   f.ActiveTexture(GL_TEXTURE2);
   f.BindTexture(GL_TEXTURE_2D_ARRAY, crowd_tex_);
-  f.TexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, game::CROWD_W, game::CROWD_H, game::CROWDS, 0, GL_BGRA,
-               GL_UNSIGNED_INT_8_8_8_8_REV, pixels.data());
+  upload_rgba_layers(game::CROWD_W, game::CROWD_H, game::CROWDS, pixels.data());
   f.GenerateMipmap(GL_TEXTURE_2D_ARRAY);
 }
 
@@ -686,7 +752,7 @@ void Renderer::prepare(const amiga::Machine& machine, const game::SceneCapture& 
   }
   f.ActiveTexture(GL_TEXTURE0);
   f.BindTexture(GL_TEXTURE_2D, screen_tex_);
-  f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, amiga::FB_W, amiga::FB_H, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels_.data());
+  upload_rgba(amiga::FB_W, amiga::FB_H, pixels_.data());
   in_scene_ = scene != nullptr;
   mirrors_ready_ = false;
   if (!scene) return;
@@ -741,7 +807,7 @@ void Renderer::upload_sides() {
     }
     f.ActiveTexture(GL_TEXTURE0);
     f.BindTexture(GL_TEXTURE_2D, side_tex_[side]);
-    f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SIDE_W, amiga::FB_H, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, out.data());
+    upload_rgba(SIDE_W, amiga::FB_H, out.data());
   }
 }
 
@@ -765,7 +831,7 @@ void Renderer::begin_picture(int w, int h) {
   f.Disable(GL_BLEND);
   f.BindFramebuffer(GL_FRAMEBUFFER, multisampled_.fbo);
   f.ClearColor(0, 0, 0, 1);
-  f.ClearDepth(0);
+  f.clear_depth(0);
   f.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 }
 
@@ -868,7 +934,7 @@ void Renderer::draw_mirrors(const std::array<View, 2>& views, Look look, const V
   f.BindFramebuffer(GL_FRAMEBUFFER, mirrors_multisampled_.fbo);
   f.Disable(GL_SCISSOR_TEST);
   f.ClearColor(0, 0, 0, 1);
-  f.ClearDepth(0);
+  f.clear_depth(0);
   f.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
   for (int i = 0; i < 2; ++i) draw_mirror(views[size_t(i)], look, i * GW, 0, GW, GH, seat);
   f.BindFramebuffer(GL_READ_FRAMEBUFFER, mirrors_multisampled_.fbo);
@@ -966,7 +1032,7 @@ void Renderer::set_menu(const uint32_t* pixels, int w, int h) {
   if (!menu_) return;
   f.ActiveTexture(GL_TEXTURE0);
   f.BindTexture(GL_TEXTURE_2D, menu_tex_);
-  f.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+  upload_rgba(w, h, pixels);
 }
 
 void Renderer::draw(const amiga::Machine& machine, const game::SceneCapture& capture, const game::Snapshot* snapshot, Look look,
@@ -988,7 +1054,12 @@ std::vector<uint32_t> Renderer::read() const {
   const int w = w_, h = h_;
   std::vector<uint32_t> flipped(size_t(w) * size_t(h)), out(flipped.size());
   f.BindFramebuffer(GL_FRAMEBUFFER, resolved_.fbo);
+#ifdef INDY500_GLES
+  f.ReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, flipped.data());
+  for (uint32_t& c : flipped) c = (c & 0xFF00FF00u) | ((c & 0x00FF0000u) >> 16) | ((c & 0x000000FFu) << 16);
+#else
   f.ReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, flipped.data());
+#endif
   for (int y = 0; y < h; ++y)
     std::copy_n(flipped.begin() + std::ptrdiff_t(h - 1 - y) * w, w, out.begin() + std::ptrdiff_t(y) * w);
   return out;

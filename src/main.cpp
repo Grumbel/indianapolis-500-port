@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Indianapolis 500: The Simulation -- SDL2 front end.
+
+// Before every include. keymap.hpp includes SDL.h, and SDL otherwise renames
+// main() to SDL_main. On Windows that makes the startup call WinMain.
+#define SDL_MAIN_HANDLED
+
 #include "amiga/machine.hpp"
 #include "game/controls.hpp"
 #include "game/scene.hpp"
@@ -19,6 +24,10 @@
 #include <SDL.h>
 #include <zlib.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -31,6 +40,13 @@
 namespace fs = std::filesystem;
 
 namespace {
+
+// The web build keeps saves in IndexedDB (the page mounts it). No-op elsewhere.
+void persist_files() {
+#ifdef __EMSCRIPTEN__
+  EM_ASM({ FS.syncfs(false, function(err) { if (err) console.warn("indy500: saving failed", err); }); });
+#endif
+}
 
 constexpr int AUDIO_RATE = 48000;
 constexpr const char* TITLE = "Indianapolis 500: The Simulation";
@@ -138,7 +154,7 @@ public:
     if (!fs::exists(path_)) return true;
     std::vector<uint8_t> saved = amiga::load_disk_image(path_.string(), error);
     if (saved.empty()) {
-      fprintf(stderr, "indy500: %s: %s\n", path_.c_str(), error.c_str());
+      fprintf(stderr, "indy500: %s: %s\n", path_.string().c_str(), error.c_str());
       return false;
     }
     image = std::move(saved);
@@ -158,7 +174,8 @@ public:
     out.write(reinterpret_cast<const char*>(floppy.image().data()), std::streamsize(floppy.image().size()));
     out.close();
     if (out) fs::rename(tmp, path_, ec);
-    if (!out || ec) fprintf(stderr, "indy500: cannot save the disk to %s\n", path_.c_str());
+    if (!out || ec) fprintf(stderr, "indy500: cannot save the disk to %s\n", path_.string().c_str());
+    else persist_files();
   }
 
   uint32_t checksum() const { return checksum_; }
@@ -190,6 +207,12 @@ public:
   }
 
   bool init() {
+    SDL_SetMainReady();
+#ifdef INDY500_GLES
+    // Mali (ArkOS on the R36S) and WebGL: an ES context, not desktop GL.
+    // Set before SDL_Init so the video driver does not try GLX.
+    SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
+#endif
     if (!opt_.script.empty() && !load_script(opt_.script, script_)) {
       fprintf(stderr, "indy500: cannot read %s\n", opt_.script.c_str());
       return false;
@@ -270,14 +293,29 @@ private:
   }
 
   bool open_gl_window(Uint32 flags) {
+#ifdef INDY500_GLES
+    // ES 3.0 is this renderer's OpenGL 3.3 (texture arrays, integer attributes,
+    // multisample resolve). Do not pin channel sizes: that has failed to
+    // create an EGL surface on ArkOS.
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+#endif
     win_ = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 320 * opt_.scale, 240 * opt_.scale,
                             flags | SDL_WINDOW_OPENGL);
     if (!win_) return sdl_error("SDL_CreateWindow");
     context_ = SDL_GL_CreateContext(win_);
-    if (!context_) return sdl_error("OpenGL 3.3");
+    if (!context_) return sdl_error(
+#ifdef INDY500_GLES
+        "OpenGL ES 3.0"
+#else
+        "OpenGL 3.3"
+#endif
+    );
     SDL_GL_SetSwapInterval(0);  // pace() keeps the time
     scene_ = std::make_unique<game::SceneCapture>(m_);
     gl_ = std::make_unique<gl::Renderer>(opt_.msaa);
@@ -289,37 +327,85 @@ private:
 public:
   int run() {
     m_.set_host(this);
-    if (opt_.skip_intro) skip_intro();
-    while (!quit_ && !m_.halted()) {
-      run_script();
-      if (!opt_.headless) poll_events();
-      if (quit_) break;
-      if (menu_.open() && !opt_.headless) {  // the game waits
-        if (!vr_picture(0)) {
-          present();
-          SDL_Delay(10);
-        }
-        next_frame_ = SDL_GetPerformanceCounter();
-        continue;
+    if (opt_.skip_intro) begin_skip();
+#ifdef __EMSCRIPTEN__
+    // A blocking loop never returns to the browser, so input and WebGL stall.
+    emscripten_set_main_loop_arg([](void* p) {
+      auto* self = static_cast<Frontend*>(p);
+      if (!self->tick()) {
+        self->finish();
+        emscripten_cancel_main_loop();
       }
-      if (scene_) scene_->update();
-      controls_.update();
-      head_.advance(1 / m_.frames_per_second());
-      m_.run_frame();
-      store_.update(m_.floppy);
-      if (opt_.frames >= 0 && m_.frame_count() >= uint64_t(opt_.frames)) break;
-    }
-    store_.update(m_.floppy, true);
+    }, this, 0, 1);
+    return 0;
+#else
+    while (tick()) {}
+    finish();
     return m_.halted() ? 1 : 0;
+#endif
   }
 
-  // As fast as possible, with a picture now and then.
-  void skip_intro() {
-    Intro intro;
+private:
+  void finish() { store_.update(m_.floppy, true); }
+
+  void begin_skip() {
+    skipping_ = true;
     m_.set_disk_speed(100);
     m_.set_cpu_speed(1);  // less work for the host
-    skipping_ = true;
-    while (!quit_ && !m_.halted() && intro.step(m_)) {
+  }
+
+  void end_skip() {
+    skipping_ = false;
+    m_.set_disk_speed(opt_.machine.disk_speed);
+    apply_settings();
+    store_.update(m_.floppy);
+    next_frame_ = SDL_GetPerformanceCounter();
+  }
+
+  // One emulated frame, or a slice of --skip-intro. False when it is time to stop.
+  bool tick() {
+    if (quit_ || m_.halted()) return false;
+    if (skipping_) return tick_skip();
+#ifdef __EMSCRIPTEN__
+    // Once per screen refresh. Skip the call until the Amiga's next frame is due.
+    if (!(menu_.open() && !opt_.headless) && next_frame_ != 0) {
+      const Uint64 now = SDL_GetPerformanceCounter();
+      if (now + SDL_GetPerformanceFrequency() / 1000 < next_frame_) return true;
+    }
+#endif
+    run_script();
+    if (!opt_.headless) poll_events();
+    if (quit_) return false;
+    if (menu_.open() && !opt_.headless) {  // the game waits
+      if (!vr_picture(0)) {
+        present();
+#ifndef __EMSCRIPTEN__
+        SDL_Delay(10);
+#endif
+      }
+      next_frame_ = SDL_GetPerformanceCounter();
+      return true;
+    }
+    if (scene_) scene_->update();
+    controls_.update();
+    head_.advance(1 / m_.frames_per_second());
+    m_.run_frame();
+    store_.update(m_.floppy);
+    if (opt_.frames >= 0 && m_.frame_count() >= uint64_t(opt_.frames)) return false;
+    return true;
+  }
+
+  // As fast as possible, with a picture now and then. On the web, a few
+  // milliseconds at a time so the page can still draw and be closed.
+  bool tick_skip() {
+    const Uint64 start = SDL_GetPerformanceCounter();
+    const double freq = double(SDL_GetPerformanceFrequency());
+#ifdef __EMSCRIPTEN__
+    const double budget = 0.012;
+#else
+    const double budget = 1e9;
+#endif
+    while (!quit_ && !m_.halted()) {
       if (!opt_.headless) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -327,16 +413,20 @@ public:
           pad_event(e);  // the ones that are there from the start are announced now
         }
       }
+      if (quit_) return false;
       if (scene_) scene_->update();
+      if (!intro_.step(m_)) {
+        end_skip();
+        return !m_.halted();
+      }
       m_.run_frame();
       if (!opt_.headless && m_.frame_count() % 60 == 0 && !vr_picture(0)) present();
+      if (double(SDL_GetPerformanceCounter() - start) / freq > budget) return true;
     }
-    skipping_ = false;
-    m_.set_disk_speed(opt_.machine.disk_speed);
-    apply_settings();
-    store_.update(m_.floppy);
-    next_frame_ = SDL_GetPerformanceCounter();
+    return false;
   }
+
+public:
 
   int audio_rate() const override { return AUDIO_RATE; }
 
@@ -458,7 +548,10 @@ private:
       const int n = int(options.size());
       value = options[size_t((index() + step + n) % n)].first;
       apply_settings();
-      if (!settings_path_.empty() && !settings_.save(settings_path_)) menu_.message = "Cannot write " + settings_path_.string();
+      if (!settings_path_.empty()) {
+        if (!settings_.save(settings_path_)) menu_.message = "Cannot write " + settings_path_.string();
+        else persist_files();
+      }
     };
     return item;
   }
@@ -569,6 +662,7 @@ private:
     if (!error.empty()) { menu_.message = error; return; }
     last_slot_ = i;
     menu_.close();
+    persist_files();
   }
 
   void load_slot(int i) {
@@ -618,6 +712,11 @@ private:
     next_frame_ += Uint64(length * freq);
     Uint64 now = SDL_GetPerformanceCounter();
     if (now > next_frame_ + Uint64(freq * 0.1)) next_frame_ = now;  // too slow: do not catch up
+#ifdef __EMSCRIPTEN__
+    // The browser's frame callback is the wait. Sleeping here would need
+    // Asyncify and would instrument the whole interpreter.
+    return;
+#endif
     if (vr_ && vr_pace(length)) return;
     const int pictures = gl_ && settings_.smooth && settings_.new_view && !timeline_.empty() ? pictures_per_frame() : 1;
     const Uint64 due = next_frame_;
@@ -972,6 +1071,7 @@ private:
   std::unique_ptr<gl::Vr> vr_;
   game::Timeline timeline_;
   bool skipping_ = false;
+  Intro intro_;
   bool use_gl_ = false;
   SDL_AudioDeviceID audio_ = 0;
   SDL_GameController* pad_ = nullptr;

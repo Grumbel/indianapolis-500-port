@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "name": "indy500.zip",
+  "items": ["Indy500.sh", "indy500"],
+  "items_opt": null,
+  "attr": {
+    "title": "Indianapolis 500",
+    "desc": "Port of the 1990 Amiga game Indianapolis 500: The Simulation. The original disk is not included: put an ADF or ZIP into the port folder.",
+    "inst": "Copy your game disk (ADF or ZIP) into ports/indy500/, then start the port. Version @version@.",
+    "genres": ["racing", "simulation"],
+    "porter": ["Ingo Ruhnke"],
+    "image": {},
+    "rtr": true,
+    "runtime": null,
+    "reqs": [],
+    "arch": ["aarch64"]
+  }
+}

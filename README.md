@@ -124,3 +124,19 @@ The game saves to its own disk. The image you pass is never modified; changes
 go to a copy in `$XDG_DATA_HOME/indianapolis500/` (usually
 `~/.local/share/indianapolis500/`), which is used from then on. Delete it to
 return to the original disk.
+
+## Other systems
+
+The 3D view on Windows is OpenGL 3.3, as on Linux. The web page and the R36S
+use OpenGL ES 3.0 (WebGL 2 on the web). ES 2.0 cannot run these shaders: they
+need texture arrays, integer attributes and `texelFetch`.
+
+    nix build .#indy500-win64-zip          # indy500-0.1.0-win64.zip
+    nix build .#indy500-wasm               # index.html, indy500.js, indy500.wasm
+    nix run .#indy500-wasm                 # serve that page on port 8766
+    nix build .#indy500-r36s-portmaster-zip  # PortMaster zip for the R36S
+
+The original disk is not in any of these. The web page asks for it and keeps
+it in the browser. On the R36S, put an ADF or a ZIP into `ports/indy500/`
+before starting the port. Windows: `indy500.exe game.zip` from a command
+prompt, or drop the file on the program.

@@ -12,10 +12,23 @@
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
+        version = "0.1.0";
         runtimeLibraries = pkgs.lib.makeLibraryPath [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ];
+        # Real SDL 2.30 for WASM and the R36S. nixpkgs' SDL2 is the SDL3
+        # compatibility layer, which those two targets cannot dlopen.
+        sdl2Src = pkgs.fetchFromGitHub {
+          owner = "libsdl-org";
+          repo = "SDL";
+          rev = "8236e01a9f758d15927624925c6043f84d8a261f"; # release-2.30.12
+          hash = "sha256-9f7V15p8Cso1TVxcd7bEFGO3C3oIhQikyLh4pWXLaiA=";
+        };
+        zlibSrc = pkgs.srcOnly pkgs.zlib;
+        win = import ./nix/windows.nix { inherit pkgs version; source = self; };
+        wasm = import ./nix/wasm.nix { inherit pkgs version sdl2Src zlibSrc; source = self; };
+        r36s = import ./nix/r36s.nix { inherit pkgs version sdl2Src; source = self; };
         indy500 = pkgs.stdenv.mkDerivation {
           pname = "indianapolis500";
-          version = "0.1.0";
+          inherit version;
           src = self;
           nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
           buildInputs = [ pkgs.SDL2 pkgs.zlib pkgs.openxr-loader ];
@@ -30,7 +43,20 @@
           };
         };
       in {
-        packages.default = indy500;
+        packages = {
+          default = indy500;
+          inherit indy500;
+          indy500-win64 = win.win64;
+          indy500-win64-zip = win.win64Zip;
+          sdl2-wasm = wasm.sdl2Wasm;
+          indy500-wasm = wasm.indy500Wasm;
+          arkos-sysroot = r36s.sysroot;
+          sdl2-r36s = r36s.sdl2;
+          indy500-r36s = r36s.r36s;
+          indy500-r36s-portmaster = r36s.portmaster;
+          indy500-r36s-portmaster-zip = r36s.portmasterZip;
+        };
+        apps.indy500-wasm = wasm.serveApp;
         checks.build = indy500;
         devShells.default = pkgs.mkShell {
           inputsFrom = [ indy500 ];

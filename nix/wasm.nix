@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The WebAssembly build: the game compiled with Emscripten into a web page
+# (index.html / indy500.html, indy500.js, indy500.wasm). SDL2 and zlib are
+# built from source so nothing is downloaded during the build. The page asks
+# for the game disk; it is not part of the package. Drawing is WebGL 2,
+# which is OpenGL ES 3.0.
+#
+#   nix build .#indy500-wasm   the site, in result/
+#   nix run .#indy500-wasm     serve it locally and open a browser
+
+{ pkgs
+, version
+, source
+, sdl2Src
+, zlibSrc
+}:
+
+let
+  emscripten = pkgs.emscripten;
+
+  # Emscripten writes to its cache; start from the prebuilt one in the
+  # store (libc, libc++ ...) instead of building those again.
+  setupEmCache = name: ''
+    export EM_CACHE="$TMPDIR/emcache-${name}"
+    cp -r ${emscripten}/share/emscripten/cache "$EM_CACHE"
+    chmod -R u+w "$EM_CACHE"
+  '';
+
+  # Static SDL2 and zlib for wasm32, installed in one prefix.
+  sdl2Wasm = pkgs.stdenv.mkDerivation {
+    pname = "sdl2-wasm";
+    version = "2.30.12";
+    dontUnpack = true;
+    dontConfigure = true;
+    dontUseCmakeConfigure = true;
+    nativeBuildInputs = [ emscripten pkgs.cmake pkgs.python3 ];
+    env = {
+      SDL_SRC = "${sdl2Src}";
+      ZLIB_SRC = "${zlibSrc}";
+    };
+    buildPhase = ''
+      runHook preBuild
+      ${setupEmCache "sdl2"}
+      PREFIX=$PWD/prefix bash ${source}/mk/wasm/scripts/build-sdl2.sh
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out
+      cp -a prefix/. $out/
+      runHook postInstall
+    '';
+    dontStrip = true; # the host's strip does not know wasm objects
+    meta = {
+      description = "Static SDL2 and zlib for wasm32-emscripten";
+      license = pkgs.lib.licenses.zlib;
+      platforms = pkgs.lib.platforms.linux;
+    };
+  };
+
+  indy500Wasm = pkgs.stdenv.mkDerivation {
+    pname = "indy500-wasm";
+    inherit version;
+    src = source;
+    dontConfigure = true;
+    dontUseCmakeConfigure = true;
+    nativeBuildInputs = [ emscripten pkgs.cmake pkgs.python3 ];
+    buildPhase = ''
+      runHook preBuild
+      ${setupEmCache "indy500"}
+      emcmake cmake -S . -B build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=$out \
+        -DSDL2_ROOT=${sdl2Wasm} \
+        -DZLIB_ROOT=${sdl2Wasm} \
+        -DINDY500_GLES=ON \
+        -DINDY500_OPENXR=OFF \
+        -DBUILD_TESTING=OFF
+      cmake --build build --parallel ''${NIX_BUILD_CORES:-1}
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      cmake --install build
+      runHook postInstall
+    '';
+    dontStrip = true;
+    meta = {
+      description = "Indianapolis 500 as a web page (WebAssembly)";
+      license = pkgs.lib.licenses.gpl3Plus;
+      platforms = pkgs.lib.platforms.linux;
+    };
+  };
+
+  serveApp = {
+    type = "app";
+    program = toString (pkgs.writeShellScript "indy500-wasm-serve" ''
+      export PKG=${indy500Wasm}
+      export PATH=${pkgs.python3}/bin:${pkgs.xdg-utils}/bin:$PATH
+      exec bash ${source}/mk/wasm/scripts/serve.sh "$@"
+    '');
+    meta.description = "Serve the WebAssembly build of Indianapolis 500 and open it in a browser";
+  };
+
+in {
+  inherit sdl2Wasm indy500Wasm serveApp;
+}

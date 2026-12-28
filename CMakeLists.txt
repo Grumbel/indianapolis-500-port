@@ -14,8 +14,47 @@ endif()
 
 include(CTest)
 include(GNUInstallDirs)
-find_package(SDL2 REQUIRED)
-find_package(ZLIB REQUIRED)
+
+# OpenGL ES 3.0 instead of OpenGL 3.3. The shaders are the same 3.3 program
+# with a GLSL ES 3.00 header: ES 2.0 has neither texture arrays, integer
+# attributes, texelFetch nor a fragment depth. WebGL 2 and the R36S Mali-G31
+# provide ES 3.0. Emscripten always uses it.
+if(EMSCRIPTEN)
+  set(INDY500_GLES_DEFAULT ON)
+else()
+  set(INDY500_GLES_DEFAULT OFF)
+endif()
+option(INDY500_GLES "Use OpenGL ES 3.0 instead of OpenGL 3.3" ${INDY500_GLES_DEFAULT})
+
+if(EMSCRIPTEN)
+  # SDL2 and zlib are static builds (see nix/wasm.nix). Emscripten's toolchain
+  # limits find_*() to its sysroot, so the prefixes are used directly.
+  if(NOT SDL2_ROOT OR NOT EXISTS "${SDL2_ROOT}/lib/libSDL2.a" OR NOT EXISTS "${SDL2_ROOT}/include/SDL2/SDL.h")
+    message(FATAL_ERROR "Set SDL2_ROOT to a static SDL2 build with lib/libSDL2.a and include/SDL2/SDL.h")
+  endif()
+  if(NOT ZLIB_ROOT OR NOT EXISTS "${ZLIB_ROOT}/lib/libz.a")
+    message(FATAL_ERROR "Set ZLIB_ROOT to a static zlib build with lib/libz.a")
+  endif()
+  set(SDL2_INCLUDE_DIRS "${SDL2_ROOT}/include/SDL2")
+  set(SDL2_LIBRARIES "${SDL2_ROOT}/lib/libSDL2.a")
+  add_library(ZLIB::ZLIB STATIC IMPORTED)
+  set_target_properties(ZLIB::ZLIB PROPERTIES IMPORTED_LOCATION "${ZLIB_ROOT}/lib/libz.a"
+                        INTERFACE_INCLUDE_DIRECTORIES "${ZLIB_ROOT}/include")
+  set(BUILD_TESTING OFF CACHE BOOL "No tests in the WebAssembly build" FORCE)
+  set(INDY500_OPENXR OFF CACHE BOOL "No headsets in the WebAssembly build" FORCE)
+elseif(NOT SDL2_LIBRARIES)
+  # A cross build whose SDL2 is not a CMake package passes SDL2_INCLUDE_DIRS
+  # and SDL2_LIBRARIES (see nix/r36s.nix).
+  find_package(SDL2 REQUIRED)
+  find_package(ZLIB REQUIRED)
+endif()
+# main() is our own (SDL_MAIN_HANDLED). SDL2main's WinMain would define it too.
+if(SDL2_LIBRARIES)
+  list(REMOVE_ITEM SDL2_LIBRARIES SDL2::SDL2main)
+endif()
+if(NOT TARGET ZLIB::ZLIB)
+  find_package(ZLIB REQUIRED)
+endif()
 
 add_library(amiga STATIC
   src/m68k/cpu.cpp
@@ -44,6 +83,19 @@ add_executable(indy500 src/main.cpp src/gl/renderer.cpp src/gl/vr.cpp)
 target_include_directories(indy500 PRIVATE ${SDL2_INCLUDE_DIRS})
 target_compile_options(indy500 PRIVATE -Wall -Wextra)
 target_link_libraries(indy500 PRIVATE game ${SDL2_LIBRARIES})
+if(INDY500_GLES)
+  target_compile_definitions(indy500 PRIVATE INDY500_GLES=1)
+  message(STATUS "OpenGL ES 3.0")
+endif()
+if(WIN32)
+  # A console program, so a missing disk is reported. The GCC runtime linked
+  # in; SDL2.dll (and, through it, SDL3.dll) still has to sit beside the exe.
+  target_compile_definitions(indy500 PRIVATE _WIN32_WINNT=0x0601) # Windows 7 and later
+  if(MINGW)
+    # Console subsystem: a missing disk has to be readable in the terminal.
+    target_link_options(indy500 PRIVATE -static-libgcc -static-libstdc++ -mconsole)
+  endif()
+endif()
 
 # Headsets (--vr), where the OpenXR loader is installed.
 find_package(OpenXR CONFIG QUIET)
@@ -55,7 +107,31 @@ if(INDY500_OPENXR)
 endif()
 message(STATUS "OpenXR (--vr): ${INDY500_OPENXR}")
 
-install(TARGETS indy500 DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(EMSCRIPTEN)
+  # The web page: indy500.html (also as index.html) with its .js and .wasm.
+  set_target_properties(indy500 PROPERTIES SUFFIX ".html")
+  target_link_options(indy500 PRIVATE
+    --shell-file ${CMAKE_CURRENT_SOURCE_DIR}/mk/wasm/shell.html
+    -sALLOW_MEMORY_GROWTH=1
+    # Emscripten 6 makes growable memory a resizable ArrayBuffer, which
+    # TextDecoder rejects (a blank page at startup); grow the classic way.
+    -sGROWABLE_ARRAYBUFFERS=0
+    -sFORCE_FILESYSTEM=1
+    -lidbfs.js
+    -sMIN_WEBGL_VERSION=2
+    -sMAX_WEBGL_VERSION=2
+    -sGL_ENABLE_GET_PROC_ADDRESS=1
+    -sSTACK_SIZE=1048576
+    -sINVOKE_RUN=0
+    "-sEXPORTED_RUNTIME_METHODS=FS,callMain"
+    -sENVIRONMENT=web)
+  set_property(TARGET indy500 APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mk/wasm/shell.html)
+  set(_web ${CMAKE_CURRENT_BINARY_DIR}/indy500)
+  install(FILES ${_web}.html ${_web}.js ${_web}.wasm DESTINATION .)
+  install(FILES ${_web}.html DESTINATION . RENAME index.html)
+else()
+  install(TARGETS indy500 DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 
 if(BUILD_TESTING)
   # 68000 conformance: build/cpu_sst <suite>/v1/*.json.bin
