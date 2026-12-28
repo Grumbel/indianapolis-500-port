@@ -18,6 +18,7 @@ struct Settings {
   int lighting = 2;     // 0 = none, as the original, 1 = flat, 2 = smooth
   int mirrors = 1;      // draw them with OpenGL, too
   int widescreen = 1;   // the 3D view fills wide windows
+  int fov = 90;         // degrees across the 4:3 picture, outside a headset
   int cockpit = 0;      // in the window: 0 = the original's picture, 1 = 3D
   int cpu_speed = 8;
   int swap_triggers = 0;  // 0: left = throttle, right = brake
@@ -38,6 +39,7 @@ struct Settings {
     f("lighting", lighting, 0, 2);
     f("mirrors", mirrors, 0, 1);
     f("widescreen", widescreen, 0, 1);
+    f("fov", fov, 60, 140);
     f("cockpit", cockpit, 0, 1);
     f("cpu_speed", cpu_speed, 1, 16);
     f("swap_triggers", swap_triggers, 0, 1);

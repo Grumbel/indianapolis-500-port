@@ -413,7 +413,7 @@ private:
 
   gl::Window window(double ahead = 0) const {
     const Head::Direction d = head_.at(ahead);
-    return {settings_.widescreen != 0, settings_.cockpit != 0, settings_.vr_mirrors != 0, d.yaw, d.pitch};
+    return {settings_.widescreen != 0, settings_.cockpit != 0, settings_.vr_mirrors != 0, d.yaw, d.pitch, float(settings_.fov)};
   }
 
   gl::Room room() const { return {float(settings_.vr_distance) / 100, settings_.vr_car != 0, settings_.vr_level != 0, settings_.vr_mirrors != 0}; }
@@ -498,6 +498,11 @@ private:
       page.items.push_back(choice("Lighting", settings_.lighting, {{0, "original"}, {1, "flat"}, {2, "smooth"}}));
       page.items.push_back(choice("Mirrors", settings_.mirrors, {{0, "original"}, {1, "sharp"}}));
       page.items.push_back(choice("Wide windows", settings_.widescreen, {{0, "4:3 picture"}, {1, "filled"}}));
+      if (!vr_)
+        page.items.push_back(choice("Field of view", settings_.fov,
+                                    {{60, "60 degrees"}, {70, "70 degrees"}, {80, "80 degrees"}, {90, "90 degrees"},
+                                     {100, "100 degrees"}, {110, "110 degrees"}, {120, "120 degrees"},
+                                     {130, "130 degrees"}, {140, "140 degrees"}}));
       page.items.push_back(choice("Cockpit", settings_.cockpit, {{0, "original"}, {1, "3D"}}));
       page.items.push_back(choice("3D cockpit: mirrors", settings_.vr_mirrors, {{0, "wide picture"}, {1, "real reflection"}}));
       page.items.push_back(choice("Own car in reflections", settings_.mirror_car, {{0, "hidden"}, {1, "visible"}}));

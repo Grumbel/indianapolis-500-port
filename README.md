@@ -48,7 +48,10 @@ some shape ("Lighting": original, flat or smooth).
 
 In windows wider than 4:3 the 3D view fills the whole width, whatever the shape of
 the window; the original's cockpit is continued to both sides. Menus and
-title pictures stay 4:3. "Wide windows" turns this off. "Cockpit: 3D" puts a model of
+title pictures stay 4:3. "Wide windows" turns this off. "Field of view" is how
+wide that 4:3 picture is, 90 degrees like the original. Wider shows more of the
+track and narrower shows less; the original cockpit picture stays put, so it
+matches the road at 90 degrees. A headset uses its own field of view. "Cockpit: 3D" puts a model of
 the car around the driver, as in a headset, with either wide mirrors or real reflections.
 For a clearer view behind, set "Own car in reflections" to "hidden" in Graphics.
 This keeps the angle of the real mirrors and hides your car and its shadow in them.

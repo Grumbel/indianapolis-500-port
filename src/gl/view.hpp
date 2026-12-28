@@ -7,6 +7,9 @@
 #include "game/car_model.hpp"
 #include "game/scene.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 namespace gl {
 
 struct View {
@@ -27,17 +30,26 @@ inline void set_direction(View& v, const game::Camera& c) {
   v.up = {-sp * cr * ch + sh * sr, -sp * cr * sh - ch * sr, cp * cr};
 }
 
+// Tangents relative to the original picture. 90 degrees across its 4:3 width
+// is exactly 1, so that choice does not move a single pixel.
+inline float fov_scale(float degrees) {
+  if (degrees == 90.f) return 1.f;
+  return std::tan(std::clamp(degrees, 40.f, 150.f) * game::PI / 360.f);
+}
+
 // The original's: 320 pixels are 90 degrees wide, its center is line 62.5 of
 // the 3D view. Covers the whole screen; the view is only a part of it.
-inline View screen_view(const game::Camera& c) {
+// `scale` multiplies the tangents (see fov_scale).
+inline View screen_view(const game::Camera& c, float scale = 1) {
   View v;
   v.eye = c.at;
   set_direction(v, c);
   constexpr float PIXEL_Y = 1.2f / 160;  // the up axis times 17617/8192, 62 pixels
-  v.left = -1;
-  v.right_edge = 1;
-  v.top = (float(game::VIEW_TOP) + 62.5f) * PIXEL_Y;
-  v.bottom = v.top - 200 * PIXEL_Y;
+  v.left = -scale;
+  v.right_edge = scale;
+  v.top = (float(game::VIEW_TOP) + 62.5f) * PIXEL_Y * scale;
+  v.bottom = v.top - 200 * PIXEL_Y * scale;
+  v.pixel = scale / 160.f;
   return v;
 }
 

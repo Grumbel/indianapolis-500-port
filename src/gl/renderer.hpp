@@ -33,12 +33,13 @@ struct Room {
   bool stereo_mirrors = true;  // of the car in 3D: flat glass, for each eye; otherwise a wide picture on it
 };
 
-// How the game is shown in a window.
+// How the game is shown in a window. A headset does not use this.
 struct Window {
   bool wide = true;           // the 3D view fills windows that are wider than 4:3
   bool car = false;           // the player's car in 3D instead of the original's picture of it
   bool real_mirrors = false;  // of the car in 3D: as Room::stereo_mirrors
   float yaw = 0, pitch = 0;   // where the driver looks, radians to the right and up; needs the car in 3D
+  float fov = 90;             // degrees across the 4:3 picture; the original is 90
 };
 
 class Renderer {

@@ -26,6 +26,7 @@ having the focus, the keyboard does not. The controllers of the headset are not 
 
 ## What is seen
 
+- The field of view is the headset's. "Field of view" in the menu applies to the window only.
 - The track around the driver, from the same model as in the window
   (docs/graphics.md), once for each eye from its own place. Nothing in it is a flat trick,
   except the clouds and the pit crews, so depth is right at any distance. One meter is 19.685 units

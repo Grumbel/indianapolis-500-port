@@ -785,7 +785,7 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
   prepare(machine, capture, snapshot, look);
   // The original's picture is 4:3, in the middle. OpenGL counts from the bottom.
   const int bw = std::max(std::min(w, h * 4 / 3), 1), bh = std::max(std::min(h, w * 3 / 4), 1), bx = (w - bw) / 2, by = (h - bh) / 2;
-  // Up to 143 degrees wide.
+  // Up to 143 degrees wide at the original field of view.
   const int sw = in_scene_ && window.wide ? std::min(w, 4 * bh) : bw, sx = (w - sw) / 2;
   const bool turned = window.yaw != 0 || window.pitch != 0, in_car = in_car_ && (window.car || turned);
   // Lines of the original's screen, rounded outwards.
@@ -795,11 +795,14 @@ void Renderer::render(const amiga::Machine& machine, const game::SceneCapture& c
   const View seat = eye_view(camera_, Eye{}, false);
   View view = seat;
   if (in_car) view = eye_view(camera_, turned_eye(window.yaw, window.pitch, 0, 0), false);
-  const View screen = screen_view(camera_);
-  view.left = -float(sw) / float(bw);
+  const float scale = in_scene_ ? fov_scale(window.fov) : 1.f;
+  const View screen = screen_view(camera_, scale);
+  // 90 degrees keeps the original expression, so the picture does not move.
+  view.left = scale == 1.f ? -float(sw) / float(bw) : -float(sw) / float(bw) * scale;
   view.right_edge = -view.left;
   view.top = screen.top;
   view.bottom = screen.bottom;
+  view.pixel = screen.pixel;
   const bool sides = cockpit_beside_ && !in_car && sx < bx;  // next to the picture of the cockpit
   if (in_car) prepare_mirrors(view, seat, look, window.real_mirrors);
 
