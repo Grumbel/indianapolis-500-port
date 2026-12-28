@@ -165,4 +165,4 @@ by the port and do not reach the game:
 | F12 | the port's menu. While it is open, nothing is forwarded |
 | F11, Alt+Return | full screen |
 | Alt+G | the original picture or the OpenGL view |
-| Ctrl+R with a headset | the headset's present position becomes the driver's, and the key stops there. Otherwise Ctrl+R reaches the game as its restart |
+| Ctrl+R with a headset | the headset's present position becomes the driver's, and the key stops there. Auto does this only while the headset is on. Otherwise Ctrl+R reaches the game as its restart |

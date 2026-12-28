@@ -139,6 +139,8 @@ struct Vr::Impl {
   XrSpace space = XR_NULL_HANDLE;
   XrEnvironmentBlendMode blend = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
   bool running = false, frame_begun = false;
+  bool presence_ext = false, user_present = true;
+  XrSessionState session_state = XR_SESSION_STATE_UNKNOWN;
   XrTime display_time = 0;
   XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
   XrSwapchain chain[2] = {};
@@ -162,6 +164,10 @@ struct Vr::Impl {
   void poll();
   void end(bool show);
   void locate(Eye eyes[2], bool tracked);
+  bool worn() const {
+    if (presence_ext) return user_present;
+    return session_state == XR_SESSION_STATE_VISIBLE || session_state == XR_SESSION_STATE_FOCUSED;
+  }
 };
 
 std::string Vr::Impl::init() {
@@ -185,6 +191,10 @@ std::string Vr::Impl::init() {
   for (const char* name : enable)
     if (std::none_of(extensions.begin(), extensions.end(), [name](const auto& e) { return !strcmp(e.extensionName, name); }))
       return std::string("the OpenXR runtime does not support ") + name + (use_glx ? "" : "; try SDL_VIDEODRIVER=x11");
+  const bool presence_available = std::any_of(extensions.begin(), extensions.end(), [](const auto& e) {
+    return !strcmp(e.extensionName, XR_EXT_USER_PRESENCE_EXTENSION_NAME);
+  });
+  if (presence_available) enable.push_back(XR_EXT_USER_PRESENCE_EXTENSION_NAME);
 
   XrInstanceCreateInfo create{XR_TYPE_INSTANCE_CREATE_INFO};
   snprintf(create.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "Indianapolis 500: Spec-89");
@@ -205,8 +215,15 @@ std::string Vr::Impl::init() {
   r = xrGetSystem(instance, &get, &system);
   if (r == XR_ERROR_FORM_FACTOR_UNAVAILABLE) return std::string("no headset is connected (") + runtime.runtimeName + ")";
   if (XR_FAILED(r)) return error("xrGetSystem", r);
+  XrSystemUserPresencePropertiesEXT presence{XR_TYPE_SYSTEM_USER_PRESENCE_PROPERTIES_EXT};
   XrSystemProperties headset{XR_TYPE_SYSTEM_PROPERTIES};
+  if (presence_available) headset.next = &presence;
   xrGetSystemProperties(instance, system, &headset);
+  // The sensor is what "taken off" means. Without one, the session leaving
+  // the visible states is as close as the runtime gets.
+  presence_ext = presence_available && presence.supportsUserPresence;
+  if (!presence_ext)
+    fprintf(stderr, "indy89: headset has no presence sensor; auto follows whether it is showing the picture\n");
 
   // Has to be asked before a session is created.
   PFN_xrGetOpenGLGraphicsRequirementsKHR requirements = nullptr;
@@ -274,8 +291,13 @@ void Vr::Impl::poll() {
       seat_yaw = 0;
       recenter = false;
     }
+    if (event.type == XR_TYPE_EVENT_DATA_USER_PRESENCE_CHANGED_EXT) {
+      const auto& presence = reinterpret_cast<const XrEventDataUserPresenceChangedEXT&>(event);
+      if (presence.session == session) user_present = presence.isUserPresent != XR_FALSE;
+    }
     if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
       const auto& change = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
+      session_state = change.state;
       if (change.state == XR_SESSION_STATE_READY) {
         XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
         begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -354,7 +376,7 @@ Vr::~Vr() {
 
 std::string Vr::init() { return p_->init(); }
 
-Vr::Step Vr::begin_frame(Eye eyes[2]) {
+Vr::Step Vr::begin_frame(Eye eyes[2], bool window_when_off) {
   Impl& s = *p_;
   s.poll();
   if (!s.running) return Step::Idle;
@@ -365,6 +387,11 @@ Vr::Step Vr::begin_frame(Eye eyes[2]) {
   if (XR_FAILED(xrBeginFrame(s.session, &begin))) return Step::Idle;
   s.frame_begun = true;
   s.display_time = state.predictedDisplayTime;
+  // Still waited, so the runtime keeps the session. The window draws instead.
+  if (window_when_off && !s.worn()) {
+    s.end(false);
+    return Step::Window;
+  }
   XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};
   locate.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
   locate.displayTime = s.display_time;
@@ -402,6 +429,7 @@ void Vr::submit(int eye, unsigned framebuffer) {
 }
 
 void Vr::end_frame() { p_->end(true); }
+bool Vr::worn() const { return p_->worn(); }
 int Vr::width() const { return p_->w; }
 int Vr::height() const { return p_->h; }
 void Vr::recenter() { p_->recenter = true; }
@@ -418,9 +446,10 @@ Vr::Vr() : p_(std::make_unique<Impl>()) {}
 Vr::~Vr() = default;
 std::string Vr::init() { return "this program was built without OpenXR"; }
 const std::string& Vr::description() const { return p_->description; }
-Vr::Step Vr::begin_frame(Eye*) { return Step::Idle; }
+Vr::Step Vr::begin_frame(Eye*, bool) { return Step::Idle; }
 void Vr::submit(int, unsigned) {}
 void Vr::end_frame() {}
+bool Vr::worn() const { return false; }
 int Vr::width() const { return 0; }
 int Vr::height() const { return 0; }
 void Vr::recenter() {}

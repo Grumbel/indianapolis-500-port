@@ -3,8 +3,11 @@
     indy89 --vr DISK
 
 The same switch is in the port's menu once the game is running: Graphics,
-VR Headset. On starts the session and off ends it. The game continues in the
-window either way. The choice is for this run and is not kept.
+VR Headset, with on, off and auto. On starts the session and off ends it.
+Auto starts it too and follows the headset. Taken off, the window goes back
+to the ordinary picture. Put back on, the picture returns to the headset.
+The game continues in the window either way. The choice is for this run and
+is not kept.
 
 Needs a program built with the OpenXR loader (CMake says `OpenXR (--vr): ON`; the Nix
 package has it) and a running OpenXR runtime with OpenGL: SteamVR, Monado,
@@ -15,7 +18,8 @@ having the focus, the keyboard does not. The controllers of the headset are not 
 
 - **Forward** is where the runtime says, and so is the driver's place. Nothing is recentered at the
   start. Recentering in SteamVR works, and there is Ctrl+R, a press on the right stick, or
-  Graphics in the menu: the driver's place is where the head is then.
+  Graphics in the menu: the driver's place is where the head is then. Auto recenters
+  only while the headset is on.
 - **Cockpit**: 3D, or the original's flat picture (Graphics).
 - **Screen distance**, 40 cm to 2 m, 70 cm at first (Graphics): of the lap information and
   messages, and of the flat cockpit.
@@ -42,7 +46,8 @@ having the focus, the keyboard does not. The controllers of the headset are not 
 - Lap information and messages: a flat picture in front of the seat, in the directions where the
   original has them. With the flat cockpit it is the whole screen, transparent where the 3D view is.
 - Menus and everything without a 3D view: the screen, 2.4 m wide at 2 m.
-- The window shows the middle of the left eye's picture.
+- The window shows the middle of the left eye's picture. Auto draws the
+  ordinary picture there while the headset is off, field of view included.
 - The driver has no body, and there is no steering wheel. The original does not show one either.
 
 ## How
@@ -57,7 +62,10 @@ having the focus, the keyboard does not. The controllers of the headset are not 
   gets as many pictures as fit before the next frame (`vr_pace` in `src/main.cpp`), each
   with the cars and camera interpolated for its moment. A slow headset or computer costs
   pictures, not the game's speed.
-- If the headset goes to sleep, the game goes on in the window.
+- If the headset goes to sleep, the game goes on in the window. Auto uses
+  the presence sensor when the runtime has one (`XR_EXT_user_presence`).
+  Otherwise it follows the session leaving the visible states, which is
+  when that runtime stops showing the picture.
 - SteamVR loads libuuid, libGL, libEGL and libvulkan by name and does not know
   Nix's paths. They are loaded before OpenXR starts, from the program's RUNPATH.
 

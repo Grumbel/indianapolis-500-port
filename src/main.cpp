@@ -214,7 +214,7 @@ void usage(FILE* out) {
           "  --fullscreen       start in full screen (toggle: F11 or Alt+Return)\n"
           "  --no-opengl        show only the original's picture\n"
           "  --opengl           use OpenGL also without a window\n"
-          "  --vr               start in a headset (OpenXR, see docs/vr.md); the menu can also turn it on\n"
+          "  --vr               start in a headset (OpenXR, see docs/vr.md); the menu can turn it on or to auto\n"
           "  --msaa N           antialiasing samples (1-16, default 8)\n"
           "  --save-dir DIR     where changes to the disk and savestates are kept\n"
           "                     (default: $XDG_DATA_HOME/indy89)\n"
@@ -422,6 +422,7 @@ public:
         fprintf(stderr, "indy89: --vr: %s\n", error.c_str());
         return false;
       }
+      headset_ = HeadsetMode::On;
     }
     SDL_AudioSpec want{};
     want.freq = AUDIO_RATE;
@@ -1182,15 +1183,21 @@ private:
   }
 
   // In the headset, with the middle of an eye's picture in the window. Waits
-  // until the headset wants a picture. False if it is not in use.
+  // until the headset wants a picture. False if the window should be drawn
+  // as usual. Auto draws that window while the headset is off.
   bool vr_picture(const PublishedFrame& pf, double ahead) {
     if (!vr_) return false;
     gl::Eye eyes[2];
-    switch (vr_->begin_frame(eyes)) {
+    switch (vr_->begin_frame(eyes, headset_ == HeadsetMode::Auto)) {
       case gl::Vr::Step::Idle: return false;
       case gl::Vr::Step::Skip: return true;
+      case gl::Vr::Step::Window:
+        note_auto_view(false);
+        present_frame(pf, ahead);
+        return true;
       case gl::Vr::Step::Render: break;
     }
+    note_auto_view(true);
     prepare_eyes(pf, ahead);
     for (int i = 1; i >= 0; --i) vr_->submit(i, gl_->draw_eye(eyes[i], look(), room(), vr_->width(), vr_->height()));
     vr_->end_frame();
@@ -1205,11 +1212,16 @@ private:
   bool vr_picture(double ahead) {
     if (!vr_) return false;
     gl::Eye eyes[2];
-    switch (vr_->begin_frame(eyes)) {
+    switch (vr_->begin_frame(eyes, headset_ == HeadsetMode::Auto)) {
       case gl::Vr::Step::Idle: return false;
       case gl::Vr::Step::Skip: return true;
+      case gl::Vr::Step::Window:
+        note_auto_view(false);
+        present(ahead);
+        return true;
       case gl::Vr::Step::Render: break;
     }
+    note_auto_view(true);
     prepare_eyes(ahead);
     for (int i = 1; i >= 0; --i) vr_->submit(i, gl_->draw_eye(eyes[i], look(), room(), vr_->width(), vr_->height()));
     vr_->end_frame();
@@ -1425,14 +1437,35 @@ private:
     menu_.message = keep;
   }
 
-  void set_headset(bool on) {
-    if (bool(vr_) == on) return;
-    std::string message;
-    if (!on) {
-      if (context_) SDL_GL_MakeCurrent(win_, context_);
-      vr_.reset();
-      message = "VR Headset off";
-    } else {
+  enum class HeadsetMode { Off, On, Auto };
+
+  const char* headset_label() const {
+    if (headset_ == HeadsetMode::On) return "on";
+    if (headset_ == HeadsetMode::Auto) return "auto";
+    return "off";
+  }
+
+  // Recentering belongs to the headset view. Auto leaves Ctrl+R and the
+  // stick click alone while the window is showing.
+  bool vr_controls() const { return vr_ && (headset_ != HeadsetMode::Auto || vr_->worn()); }
+
+  void note_auto_view(bool in_headset) {
+    if (headset_ != HeadsetMode::Auto || auto_in_headset_ == in_headset) return;
+    auto_in_headset_ = in_headset;
+    fprintf(stderr, "indy89: headset %s, %s\n", in_headset ? "on" : "off", in_headset ? "VR" : "window");
+  }
+
+  void cycle_headset(int step) {
+    const HeadsetMode order[] = {HeadsetMode::Off, HeadsetMode::On, HeadsetMode::Auto};
+    int at = headset_ == HeadsetMode::On ? 1 : headset_ == HeadsetMode::Auto ? 2 : 0;
+    at = (at + (step < 0 ? 2 : 1)) % 3;
+    set_headset(order[at]);
+  }
+
+  void set_headset(HeadsetMode mode) {
+    if (headset_ == mode) return;
+    const bool want = mode != HeadsetMode::Off;
+    if (want && !vr_) {
       const std::string error = start_headset();
       if (!error.empty()) {
         fprintf(stderr, "indy89: headset: %s\n", error.c_str());
@@ -1440,9 +1473,15 @@ private:
         return;
       }
       fprintf(stderr, "indy89: headset: %s\n", vr_->description().c_str());
-      message = vr_->description();
+    } else if (!want && vr_) {
+      if (context_) SDL_GL_MakeCurrent(win_, context_);
+      vr_.reset();
     }
-    menu_.message = std::move(message);
+    headset_ = mode;
+    if (mode == HeadsetMode::Auto) auto_in_headset_ = true;
+    if (!want) menu_.message = "VR Headset off";
+    else if (mode == HeadsetMode::Auto) menu_.message = "VR Headset auto";
+    else menu_.message = vr_->description();
     reopen_graphics();
   }
 
@@ -1456,7 +1495,7 @@ private:
       page.items.push_back(choice("Lighting", settings_.lighting, {{0, "original"}, {1, "flat"}, {2, "smooth"}}));
       page.items.push_back(choice("Mirrors", settings_.mirrors, {{0, "original"}, {1, "sharp"}}));
       page.items.push_back(choice("Wide windows", settings_.widescreen, {{0, "4:3 picture"}, {1, "filled"}}));
-      if (!vr_) page.items.push_back(stepper("Field of view", settings_.fov, 60, 140, "degrees"));
+      if (headset_ != HeadsetMode::On) page.items.push_back(stepper("Field of view", settings_.fov, 60, 140, "degrees"));
       page.items.push_back(choice("Cockpit", settings_.cockpit, {{0, "original"}, {1, "3D"}}));
       page.items.push_back(choice("3D cockpit: mirrors", settings_.vr_mirrors, {{0, "wide picture"}, {1, "real reflection"}}));
       page.items.push_back(choice("Own car in reflections", settings_.mirror_car, {{0, "hidden"}, {1, "visible"}}));
@@ -1464,8 +1503,8 @@ private:
       {
         MenuItem item;
         item.text = "VR Headset";
-        item.value = [this] { return std::string(vr_ ? "on" : "off"); };
-        item.change = [this](int) { set_headset(!vr_); };
+        item.value = [this] { return std::string(headset_label()); };
+        item.change = [this](int step) { cycle_headset(step); };
         page.items.push_back(std::move(item));
       }
 #endif
@@ -1507,7 +1546,7 @@ private:
                                 {{0, "wheel linear, stick curved"}, {1, "linear"}, {2, "finer at center"}}));
     page.items.push_back(choice("Steering amount", settings_.steering,
                                 {{40, "40%"}, {60, "60%"}, {80, "80%"}, {100, "100%"}, {130, "130%"}, {160, "160%"}, {200, "200%"}}));
-    if (gl_ && !vr_) page.items.push_back(choice("Right stick: look around", settings_.look, {{0, "off"}, {1, "turn, click: ahead"}, {2, "point (360 degrees)"}}));
+    if (gl_ && headset_ != HeadsetMode::On) page.items.push_back(choice("Right stick: look around", settings_.look, {{0, "off"}, {1, "turn, click: ahead"}, {2, "point (360 degrees)"}}));
     page.items.push_back({.text = "Device", .value = [this] { return device_label(); }});
     page.items.push_back({.text = "Joystick mapping", .value = [this] { return joystick_map_label(); }, .select = [this] { open_joystick(); }});
     page.items.push_back({.text = "Customize", .select = [this] { open_custom(); }});
@@ -2146,7 +2185,7 @@ private:
             toggle_fullscreen();
           } else if (down && gl_ && sc == SDL_SCANCODE_G && (e.key.mod & SDL_KMOD_ALT)) {
             settings_.new_view = !settings_.new_view;
-          } else if (down && vr_ && sc == SDL_SCANCODE_R && (e.key.mod & SDL_KMOD_CTRL)) {
+          } else if (down && vr_controls() && sc == SDL_SCANCODE_R && (e.key.mod & SDL_KMOD_CTRL)) {
             vr_->recenter();
           } else if (sc == SDL_SCANCODE_F12) {
             if (down) toggle_menu();
@@ -2510,7 +2549,7 @@ private:
       if (down && !capturing_) toggle_menu();
       return;
     }
-    if (vr_ && b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
+    if (vr_controls() && b == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
       if (down) vr_->recenter();
       return;
     }
@@ -2946,6 +2985,8 @@ private:
   SDL_GLContext context_ = nullptr;
   std::unique_ptr<game::SceneCapture> scene_;
   std::unique_ptr<gl::Renderer> gl_;
+  HeadsetMode headset_ = HeadsetMode::Off;
+  bool auto_in_headset_ = true;  // so Auto logs the first time the headset comes off
   std::unique_ptr<gl::Vr> vr_;
   game::Timeline timeline_;
   gl::Frame scratch_frame_;

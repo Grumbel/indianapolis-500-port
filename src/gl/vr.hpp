@@ -3,7 +3,8 @@
 
 // A headset through OpenXR (docs/vr.md). It belongs to the window's
 // OpenGL context, which must be current for all calls. `--vr` starts it
-// with the program; the Graphics menu can start and stop it later.
+// with the program; the Graphics menu can start and stop it later, and
+// can leave it running so the window takes over while the headset is off.
 //
 // Per picture: begin_frame() waits for the headset and says where the eyes
 // are, submit() copies a finished picture for each, end_frame() shows them.
@@ -25,11 +26,17 @@ public:
   const std::string& description() const;
 
   enum class Step {
-    Idle,    // the headset is off or not ready: go on as without one
+    Idle,    // the session is not running: go on as without one
     Skip,    // waited, but nothing is to be drawn
+    Window,  // waited; the headset is not worn: draw the ordinary window
     Render,  // draw both eyes, then end_frame()
   };
-  Step begin_frame(Eye eyes[2]);
+  // `window_when_off`: when the headset is not worn, wait the frame out and
+  // return Window. The session stays up, with no picture sent to it.
+  Step begin_frame(Eye eyes[2], bool window_when_off = false);
+  // Someone is wearing the headset. A presence sensor says so directly;
+  // otherwise this is whether the runtime is showing the picture.
+  bool worn() const;
   void submit(int eye, unsigned framebuffer);
   void end_frame();
 
