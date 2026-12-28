@@ -409,7 +409,7 @@ private:
     menu_tex_ = SDL_CreateTexture(ren_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, Menu::W, Menu::H);
     if (!tex_ || !menu_tex_) return sdl_error("SDL_CreateTexture");
     SDL_SetTextureScaleMode(tex_, SDL_SCALEMODE_NEAREST);
-    SDL_SetTextureScaleMode(menu_tex_, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureScaleMode(menu_tex_, SDL_SCALEMODE_LINEAR);
     SDL_SetTextureBlendMode(menu_tex_, SDL_BLENDMODE_BLEND);
     return true;
   }
@@ -743,7 +743,7 @@ private:
       if (!write_eyes(pf, req.path, req.yaw, req.pitch, req.roll))
         fprintf(stderr, "indy89: cannot write %s\n", req.path.c_str());
     } else {
-      gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
+      gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
       const game::Snapshot snap = pf.timeline.at(req.smooth);
       if (!write_ppm(req.path, gl_->picture(pf.frame, pf.timeline.empty() ? nullptr : &snap, look(), window(), req.w, req.h),
                      req.w, req.h, 1))
@@ -1023,7 +1023,7 @@ private:
       stat_size_ = true;
       fprintf(stderr, "stats: opengl picture %dx%d, msaa %d\n", w, h, opt_.msaa);
     }
-    gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
+    gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
     const game::Snapshot now = pf.timeline.at(settings_.smooth, ahead);
     const uint64_t t0 = opt_.stats ? mono_ns() : 0;
     gl_->draw(pf.frame, settings_.new_view && !pf.timeline.empty() ? &now : nullptr, look(), window(ahead), w, h);
@@ -1047,7 +1047,7 @@ private:
         fprintf(stderr, "stats: opengl picture %dx%d, msaa %d\n", w, h, opt_.msaa);
       }
       capture_frame(m_, *scene_, scratch_frame_);
-      gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
+      gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
       const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
       const uint64_t t0 = opt_.stats ? mono_ns() : 0;
       gl_->draw(scratch_frame_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look(), window(ahead), w, h);
@@ -1066,7 +1066,7 @@ private:
     SDL_RenderClear(ren_);
     SDL_RenderTexture(ren_, tex_, nullptr, nullptr);
     if (menu_.open()) {
-      SDL_UpdateTexture(menu_tex_, nullptr, menu_.draw().data(), Menu::W * 4);
+      SDL_UpdateTexture(menu_tex_, nullptr, draw_menu().data(), Menu::W * 4);
       SDL_RenderTexture(ren_, menu_tex_, nullptr, nullptr);
     }
     SDL_RenderPresent(ren_);
@@ -1113,14 +1113,14 @@ private:
   }
 
   void prepare_eyes(const PublishedFrame& pf, double ahead) {
-    gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
+    gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
     const game::Snapshot now = pf.timeline.at(settings_.smooth, ahead);
     gl_->prepare(pf.frame, settings_.new_view && !pf.timeline.empty() ? &now : nullptr, look());
   }
 
   void prepare_eyes(double ahead) {
     capture_frame(m_, *scene_, scratch_frame_);
-    gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
+    gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
     const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
     gl_->prepare(scratch_frame_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look());
   }
@@ -1354,9 +1354,60 @@ private:
     return "no joystick";
   }
 
+  MenuGlyph button_glyph(int which) const {
+    if (which >= pad::BTN_DPAD_UP && which <= pad::BTN_DPAD_RIGHT) return MenuGlyph::DPad;
+    if (which < pad::BTN_SOUTH || which > pad::BTN_NORTH) return MenuGlyph::None;
+    if (pad_) {
+      switch (SDL_GetGamepadButtonLabel(pad_, SDL_GamepadButton(which))) {
+        case SDL_GAMEPAD_BUTTON_LABEL_A: return MenuGlyph::FaceA;
+        case SDL_GAMEPAD_BUTTON_LABEL_B: return MenuGlyph::FaceB;
+        case SDL_GAMEPAD_BUTTON_LABEL_X: return MenuGlyph::FaceX;
+        case SDL_GAMEPAD_BUTTON_LABEL_Y: return MenuGlyph::FaceY;
+        case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return MenuGlyph::Cross;
+        case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return MenuGlyph::Circle;
+        case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return MenuGlyph::Square;
+        case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return MenuGlyph::Triangle;
+        default: break;
+      }
+    }
+    constexpr MenuGlyph FALLBACK[] = {MenuGlyph::FaceA, MenuGlyph::FaceB, MenuGlyph::FaceX, MenuGlyph::FaceY};
+    return FALLBACK[which - pad::BTN_SOUTH];
+  }
+
+  const char* button_display_name(int which) const {
+    if (pad_ && which >= pad::BTN_SOUTH && which <= pad::BTN_NORTH) {
+      switch (SDL_GetGamepadButtonLabel(pad_, SDL_GamepadButton(which))) {
+        case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
+        case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";
+        case SDL_GAMEPAD_BUTTON_LABEL_X: return "X";
+        case SDL_GAMEPAD_BUTTON_LABEL_Y: return "Y";
+        case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return "Cross";
+        case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return "Circle";
+        case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return "Square";
+        case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return "Triangle";
+        default: break;
+      }
+    }
+    return pad::button_name(which);
+  }
+
+  const std::vector<uint32_t>& draw_menu() {
+    menu_.hints.clear();
+    const MenuPage* page = menu_.page();
+    if (page && !capturing_ && (pad_ || joy_ || page->binding_page)) {
+      const MenuItem* item = menu_.current();
+      const bool can_clear = item && bool(item->clear);
+      menu_.hints.push_back({MenuGlyph::DPad, "Move"});
+      menu_.hints.push_back({button_glyph(pad::BTN_SOUTH), can_clear ? "Bind" : "Select"});
+      if (can_clear) menu_.hints.push_back({button_glyph(pad::BTN_WEST), "Unbind"});
+      menu_.hints.push_back({button_glyph(pad::BTN_EAST), "Back"});
+    }
+    return menu_.draw();
+  }
+
   std::string joy_button_name(int which) const {
     if (which < 0 || which >= pad::BUTTON_COUNT) return "Button";
-    const char* name = pad::button_name(which);
+    const char* name = button_display_name(which);
     if (which == pad::BTN_START || which == pad::BTN_GUIDE) return std::string(name) + "  port menu";
     const pad::Act act = current_layout().button[which];
     if (act == pad::Act::None) return name;
@@ -1402,7 +1453,7 @@ private:
       menu_.message = pad_ ? "A gamepad is set under Layout and Customize" : "No joystick is connected";
       return;
     }
-    MenuPage page{"JOYSTICK", {}};
+    MenuPage page{"JOYSTICK", {}, 0, true};
     page.items.push_back({.text = "Device", .value = [this] {
                             if (!joy_) return std::string("not set");
                             const char* name = SDL_GetJoystickName(joy_);
@@ -1416,7 +1467,8 @@ private:
                             c.invert = 0;
                             return pad::control_label(c);
                           },
-                          .select = [this] { begin_capture(-1); }});
+                          .select = [this] { begin_capture(-1); },
+                          .clear = [this] { clear_joy_slot(-1); }});
     page.items.push_back({.text = "Steering direction", .value = [this] {
                             const pad::Control c = pad::resolve_steer(joy_ ? settings_.joymap(joy_guid_) : nullptr);
                             return std::string(c.invert ? "reversed" : "normal");
@@ -1426,12 +1478,14 @@ private:
                             const pad::DeviceMap* map = settings_.joymap(joy_guid_);
                             return pedal_label(map ? map->throttle : pad::Control{}, 0);
                           },
-                          .select = [this] { begin_capture(-2); }});
+                          .select = [this] { begin_capture(-2); },
+                          .clear = [this] { clear_joy_slot(-2); }});
     page.items.push_back({.text = "Brake", .value = [this] {
                             const pad::DeviceMap* map = settings_.joymap(joy_guid_);
                             return pedal_label(map ? map->brake : pad::Control{}, 1);
                           },
-                          .select = [this] { begin_capture(-3); }});
+                          .select = [this] { begin_capture(-3); },
+                          .clear = [this] { clear_joy_slot(-3); }});
     page.items.push_back({.text = "Buttons", .select = [this] { open_joy_buttons(); }});
     page.items.push_back({.text = "Use automatic detection", .value = [this] { return joystick_map_label(); },
                           .select = [this] {
@@ -1445,12 +1499,13 @@ private:
 
   void open_joy_buttons() {
     if (!joy_) { menu_.message = "No joystick is connected"; return; }
-    MenuPage page{"BUTTONS", {}};
+    MenuPage page{"BUTTONS", {}, 0, true};
     for (int i = 0; i < pad::BUTTON_COUNT; ++i) {
       MenuItem item;
       item.text = joy_button_name(i);
       item.value = [this, i] { return button_label(i); };
       item.select = [this, i] { begin_capture(i); };
+      item.clear = [this, i] { clear_joy_slot(i); };
       page.items.push_back(std::move(item));
     }
     menu_.push(std::move(page));
@@ -1482,14 +1537,19 @@ private:
     note("Set to " + pad::control_label(control));
   }
 
-  void clear_capture_slot() {
-    if (capture_layout_) { clear_layout_slot(); return; }
+  void clear_joy_slot(int slot) {
+    if (!joy_) { menu_.message = "No joystick is connected"; return; }
     pad::DeviceMap map;
     if (const pad::DeviceMap* cur = settings_.joymap(joy_guid_)) map = *cur;
-    pad::set_binding(map, capture_slot_, {});
+    pad::set_binding(map, slot, {});
     store_map(std::move(map));
     capturing_ = false;
-    note("Cleared");
+    note("Unbound");
+  }
+
+  void clear_capture_slot() {
+    if (capture_layout_) { clear_layout_slot(); return; }
+    clear_joy_slot(capture_slot_);
   }
 
   void store_layout(pad::Layout lay) {
@@ -1508,7 +1568,7 @@ private:
                                   : pad::default_layout(settings_.swap_triggers != 0);
       save_settings();
     }
-    MenuPage page{"CUSTOM", {}};
+    MenuPage page{"CUSTOM", {}, 0, true};
     auto axis_row = [this, &page](const char* text, int slot) {
       MenuItem item;
       item.text = text;
@@ -1517,6 +1577,7 @@ private:
         return b ? pad::axis_label(*b) : std::string("not set");
       };
       item.select = [this, slot] { begin_layout_capture(slot); };
+      item.clear = [this, slot] { clear_layout_func(slot); };
       page.items.push_back(std::move(item));
     };
     axis_row("Steering", pad::BIND_STEER);
@@ -1541,7 +1602,7 @@ private:
   }
 
   void open_actions() {
-    MenuPage page{"ACTIONS", {}};
+    MenuPage page{"ACTIONS", {}, 0, true};
     const pad::Act acts[] = {pad::Act::FullThrottle, pad::Act::FullBrake, pad::Act::Cruise, pad::Act::Confirm,
                              pad::Act::GameMenu, pad::Act::PrevScreen, pad::Act::NextScreen, pad::Act::Raise,
                              pad::Act::Lower, pad::Act::PrevItem, pad::Act::NextItem, pad::Act::LookClick};
@@ -1552,19 +1613,29 @@ private:
       item.text = std::move(text);
       item.value = [this, act] {
         const int which = pad::button_for_act(settings_.pad_binds, act);
-        return std::string(which < 0 ? "not set" : pad::button_name(which));
+        if (which < 0) return std::string("not set");
+        if (which == pad::BTN_DPAD_UP) return std::string("Up");
+        if (which == pad::BTN_DPAD_DOWN) return std::string("Down");
+        if (which == pad::BTN_DPAD_LEFT) return std::string("Left");
+        if (which == pad::BTN_DPAD_RIGHT) return std::string("Right");
+        return std::string(button_display_name(which));
+      };
+      item.value_glyph = [this, act] {
+        const int which = pad::button_for_act(settings_.pad_binds, act);
+        return which < 0 ? MenuGlyph::None : button_glyph(which);
       };
       item.select = [this, act] { begin_layout_capture(100 + int(act)); };
+      item.clear = [this, act] { clear_layout_func(100 + int(act)); };
       page.items.push_back(std::move(item));
     }
     menu_.push(std::move(page));
   }
 
   const char* layout_prompt() const {
-    if (capture_func_ >= 100) return "Press the button. Escape cancels. Backspace clears.";
+    if (capture_func_ >= 100) return "Press the button. Escape cancels. Backspace unbinds.";
     if (capture_func_ == pad::BIND_THROTTLE || capture_func_ == pad::BIND_BRAKE)
-      return "Move the axis. Escape cancels. Backspace clears.";
-    return "Move the stick. Escape cancels. Backspace clears.";
+      return "Move the axis. Escape cancels. Backspace unbinds.";
+    return "Move the stick. Escape cancels. Backspace unbinds.";
   }
 
   void begin_layout_capture(int func) {
@@ -1581,14 +1652,16 @@ private:
     menu_.message = "Let go of every control. Escape cancels.";
   }
 
-  void clear_layout_slot() {
+  void clear_layout_func(int func) {
     pad::Layout lay = settings_.pad_binds;
-    if (capture_func_ < 5) pad::assign_axis(lay, capture_func_, {});
-    else pad::clear_act(lay, pad::Act(capture_func_ - 100));
+    if (func < 5) pad::assign_axis(lay, func, {});
+    else pad::clear_act(lay, pad::Act(func - 100));
     store_layout(std::move(lay));
     capturing_ = false;
-    note("Cleared");
+    note("Unbound");
   }
+
+  void clear_layout_slot() { clear_layout_func(capture_func_); }
 
   void commit_layout_axis(int axis, pad::AxisRead read) {
     pad::Layout lay = settings_.pad_binds;
@@ -1614,7 +1687,7 @@ private:
     pad::assign_act(lay, button, pad::Act(capture_func_ - 100));
     store_layout(std::move(lay));
     capturing_ = false;
-    note(std::string("Set to ") + pad::button_name(button));
+    note(std::string("Set to ") + button_display_name(button));
   }
 
   // Read the gamepad, or a joystick's buttons, into the capture arrays.
@@ -1800,6 +1873,7 @@ private:
       case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_KP_6: key = Menu::Key::Right; return true;
       case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: key = Menu::Key::Select; return true;
       case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: key = Menu::Key::Back; return true;
+      case SDL_SCANCODE_DELETE: key = Menu::Key::Clear; return true;
       default: return false;
     }
   }
@@ -1885,8 +1959,13 @@ private:
           if (capture_escape_ && sc == SDL_SCANCODE_ESCAPE) break;
           if (capturing_ && down && !(e.key.mod & SDL_KMOD_ALT)) {
             if (sc == SDL_SCANCODE_ESCAPE) { capturing_ = false; capture_escape_ = true; menu_.message = "Cancelled"; break; }
-            if (sc == SDL_SCANCODE_BACKSPACE) { clear_capture_slot(); break; }
+            if (sc == SDL_SCANCODE_BACKSPACE || sc == SDL_SCANCODE_DELETE) { clear_capture_slot(); break; }
             if (sc == SDL_SCANCODE_F12) { capturing_ = false; toggle_menu(); break; }
+            break;
+          }
+          if (menu_.open() && down && !(e.key.mod & SDL_KMOD_ALT) && sc == SDL_SCANCODE_BACKSPACE &&
+              menu_.current() && menu_.current()->clear) {
+            menu_.key(Menu::Key::Clear);
             break;
           }
           if (Menu::Key k; menu_.open() && down && !(e.key.mod & SDL_KMOD_ALT) && menu_key(sc, k)) { menu_.key(k); break; }
@@ -2267,6 +2346,7 @@ private:
       if (!down) return;
       if (b == SDL_GAMEPAD_BUTTON_SOUTH) menu_.key(Menu::Key::Select);
       if (b == SDL_GAMEPAD_BUTTON_EAST) menu_.key(Menu::Key::Back);
+      if (b == SDL_GAMEPAD_BUTTON_WEST) menu_.key(Menu::Key::Clear);
       if (!menu_.open()) pad_wait_ = true;
       return;
     }
@@ -2537,7 +2617,7 @@ private:
         }
 #endif
         capture_frame(m_, *scene_, scratch_frame_);
-        gl_->set_menu(menu_.open() ? menu_.draw().data() : nullptr, Menu::W, Menu::H);
+        gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
         const game::Snapshot now = timeline_.at(smooth);
         if (!write_ppm(arg(0), gl_->picture(scratch_frame_, timeline_.empty() ? nullptr : &now, look(), window(), w, h), w, h, 1))
           fprintf(stderr, "indy89: cannot write %s\n", arg(0).c_str());
