@@ -102,10 +102,9 @@ angle, throttle and brake itself.
 | Back | Escape: the game's menu |
 | Start | the port's menu |
 
-A wheel is preferred when a wheel and a gamepad are both plugged in. A joystick
-SDL has no game-controller mapping for is used as well: its first axis steers,
-and its hat and face buttons match a gamepad. The wheel itself does not move
-menus; the hat and the buttons do.
+A wheel is preferred when a wheel and a gamepad are both plugged in. Any other
+joystick is used too: its first axis steers, and its hat and face buttons match
+a gamepad. Menus listen to the hat and the buttons.
 
 The right stick can work in three ways ("Right stick: look around" under "Controls"):
 

@@ -934,8 +934,8 @@ private:
     if (!pedals_) find_pedal_board();
   }
 
-  // A wheel wins over a gamepad, which wins over any other joystick. The same
-  // open device is left alone: closing it would drop buttons and pedal rests.
+  // A wheel wins over a gamepad, which wins over any other joystick. An open
+  // device stays open, unless a joystick has since gained a gamepad mapping.
   void open_device() {
     int count = 0;
     SDL_JoystickID* ids = SDL_GetJoysticks(&count);
@@ -959,7 +959,9 @@ private:
       if (pad_ || joy_) close_device();
       return;
     }
-    if (id == id_ && (pad_ || joy_)) {
+    // Same device, already open the right way. A later gamepad mapping upgrades
+    // a plain joystick instead of leaving it raw.
+    if (id == id_ && ((pad_ && is_pad) || (joy_ && !is_pad))) {
       ensure_pedals();
       return;
     }
