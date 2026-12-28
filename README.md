@@ -70,7 +70,8 @@ WiVRn): look around freely from the driver's seat, with real depth. Ctrl+R or a 
 stick makes the present position of the head the driver's. See [docs/vr.md](docs/vr.md).
 
 [docs/simulation.md](docs/simulation.md) explains the physics and the other drivers,
-[docs/replay.md](docs/replay.md) the instant replay.
+[docs/replay.md](docs/replay.md) the instant replay,
+[docs/keyboard.md](docs/keyboard.md) the keys.
 [docs/graphics.md](docs/graphics.md) describes how the original draws and how
 this works.
 

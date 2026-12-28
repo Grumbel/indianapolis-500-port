@@ -19,7 +19,7 @@ Facts from the `[a]` dump (cracked by Skid Row & Valhalla); `[a2]` behaves the s
   for swapping screens.
 - Display: 320x200, 4 or 5 bitplanes, window `$2c81`–`$f4c1`.
 - Input: mouse `JOY0DAT`, joystick `JOY1DAT`; the cursor keys are mapped to
-  keypad 8 / 2 / 6 / 4.
+  keypad 8 / 2 / 6 / 4. The keys are in [keyboard.md](keyboard.md).
 - Saving "car setting 1" rewrites track 106; its sector 6 holds the data.
 - Compared with other dumps, `[a]` differs in tracks 125–145, where those agree
   with each other, so `[a]` is damaged there; the title picture is affected.

@@ -50,7 +50,8 @@ the replay without knowing about it, and why the replay also has 15 pictures per
 second until the port interpolates them.
 
 Keys: `P` pause; Space, Tab, Backspace change the view; `,` and `.` slow and fast
-rewind; Esc leaves.
+rewind; Esc leaves. The whole set, including the cursor keys, is in
+[keyboard.md](keyboard.md).
 
 ## On the disk
 

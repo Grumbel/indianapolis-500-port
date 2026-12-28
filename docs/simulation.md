@@ -62,7 +62,7 @@ as well.
 - **Screens** above the view: `$92716` is the item shown, 0–22 for F1–F10 and
   23–27 for the pit crew, which appears while `$9271a` bit 0 is set: standing in
   the pit box. Tables per item: next `$92406`, previous `$92422`, Return `$921ee`,
-  `.` `$922ce`, `,` `$9233e`.
+  `.` `$922ce`, `,` `$9233e`. The keys are in [keyboard.md](keyboard.md).
 - A gamepad, joystick or wheel writes these variables directly
   (`src/game/controls.cpp`). Mouse and keys keep the game's own steering.
   Linear steering uses the whole lock. The curved response used for a stick
