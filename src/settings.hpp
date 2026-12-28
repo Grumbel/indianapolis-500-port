@@ -34,6 +34,7 @@ struct Settings {
   int vr_level = 0;       // 1: the horizon does not tilt with the car
   int vr_mirrors = 1;     // of the 3D car, also in the window: 0 = a wide picture on the glass, 1 = stereo
   int mirror_car = 1;    // show the player's car in real reflections
+  int skip_intro = 0;    // 1: the next start goes straight to the game's menu
 
   // One assignment per joystick GUID. Absent means automatic detection.
   std::vector<std::pair<std::string, pad::DeviceMap>> joymaps;
@@ -77,6 +78,7 @@ struct Settings {
     f("vr_level", vr_level, 0, 1);
     f("vr_mirrors", vr_mirrors, 0, 1);
     f("mirror_car", mirror_car, 0, 1);
+    f("skip_intro", skip_intro, 0, 1);
   }
 
   void load(const std::filesystem::path& path) {

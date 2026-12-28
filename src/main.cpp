@@ -87,7 +87,8 @@ void usage(FILE* out) {
           "  --cpu-speed N      N times the speed of the Amiga 500's CPU (1-16); changes the\n"
           "                     setting in the menu (default there: 8; headless: 1)\n"
           "  --disk-speed N     N times the speed of the disk drive (1-100, default 1)\n"
-          "  --skip-intro       go straight to the game's menu\n"
+          "  --skip-intro       go straight to the game's menu this time; \"Skip intro\"\n"
+          "                     in the menu keeps the choice\n"
           "  --scale N          window size, N x 320x240 (default 3)\n"
           "  --fullscreen       start in full screen (toggle: F11 or Alt+Return)\n"
           "  --no-opengl        show only the original's picture\n"
@@ -347,7 +348,7 @@ private:
 public:
   int run() {
     m_.set_host(this);
-    if (opt_.skip_intro) begin_skip();
+    if (opt_.skip_intro || settings_.skip_intro) begin_skip();
 #ifdef __EMSCRIPTEN__
     // A blocking loop never returns to the browser, so input and WebGL stall.
     emscripten_set_main_loop_arg([](void* p) {
@@ -627,6 +628,13 @@ private:
     page.items.push_back({.text = "Controls", .select = [this] { open_controls(); }});
     page.items.push_back(choice("Processor", settings_.cpu_speed,
                                 {{1, "Amiga 500"}, {2, "2x"}, {4, "4x"}, {8, "8x"}, {16, "16x"}}));
+    MenuItem skip = choice("Skip intro", settings_.skip_intro, {{0, "off"}, {1, "on"}});
+    auto apply_skip = std::move(skip.change);
+    skip.change = [this, apply_skip](int step) {
+      apply_skip(step);
+      note("From the next start");  // the running intro is already under way
+    };
+    page.items.push_back(std::move(skip));
     if (win_ && !opt_.headless) page.items.push_back({.text = "Full screen on / off", .select = [this] { toggle_fullscreen(); }});
     page.items.push_back({.text = "About", .select = [this] { open_about(); }});
     page.items.push_back({.text = "Quit", .select = [this] { quit_ = true; }});

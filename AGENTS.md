@@ -21,7 +21,7 @@ Interceptor port, whose 68000 core and blitter logic are used here.
 - `src/main.cpp` – SDL3 front end, options, scripted input, disk copy saving;
   `src/menu.hpp`, `src/settings.hpp` – the port's menu and its settings.
 - `src/look.hpp` – the driver's head, turned by the right stick.
-- `src/intro.hpp` – `--skip-intro`; it recognizes the screens by their looks.
+- `src/intro.hpp` – skip the intro (`--skip-intro`, or "Skip intro" in the menu); it recognizes the screens by their looks.
 - `src/game/locate.*` finds the game's code, `controls.*` injects analog input.
 - `src/game/world.*` – loads the track's model from the game's lists;
   `scene.*` reads camera, cars and smoke of each picture and tracks which pixels

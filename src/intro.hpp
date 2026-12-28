@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Ingo Ruhnke <grumbel@gmail.com>
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Gets the game from the start to its main menu (--skip-intro): clicks the
-// title and credits away and types an answer to the question about the pictured
-// car. The screens are recognized by what they look like.
+// Gets the game from the start to its main menu (--skip-intro, or "Skip intro"
+// in the menu): clicks the title and credits away and types an answer to the
+// question about the pictured car. The screens are recognized by what they look
+// like.
 #pragma once
 
 #include "amiga/machine.hpp"

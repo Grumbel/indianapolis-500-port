@@ -34,7 +34,8 @@ or, with CMake, SDL3 and zlib installed (`nix develop` provides them):
 file. A Nix build of a `-dev` version appends `.<commit count>+g<short hash>`
 (`0.1.0-dev.1615+gf1fb306`); a release build uses the file as it is.
 `--skip-intro` goes straight to the game's menu (on
-dumps that take any answer to the question at the start); `--disk-speed 10`
+dumps that take any answer to the question at the start). "Skip intro" in the
+port's menu keeps that choice for later starts. `--disk-speed 10`
 shortens loading. The processor
 runs at 8 times the speed of an Amiga 500 unless changed in the menu or with
 `--cpu-speed 1`: the original drew only 4 or 5 pictures per second.
