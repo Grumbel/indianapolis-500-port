@@ -62,10 +62,11 @@ having the focus, the keyboard does not. The controllers of the headset are not 
   gets as many pictures as fit before the next frame (`vr_pace` in `src/main.cpp`), each
   with the cars and camera interpolated for its moment. A slow headset or computer costs
   pictures, not the game's speed.
-- If the headset goes to sleep, the game goes on in the window. Auto uses
-  the presence sensor when the runtime has one (`XR_EXT_user_presence`).
-  Otherwise it follows the session leaving the visible states, which is
-  when that runtime stops showing the picture.
+- If the headset goes to sleep, the game goes on in the window. On SteamVR,
+  auto follows the proximity sensor. A headset without one follows standby,
+  the runtime's own idle timeout. Other runtimes use the presence extension
+  (`XR_EXT_user_presence`) when they have it, and otherwise whether the
+  session is still showing the picture.
 - SteamVR loads libuuid, libGL, libEGL and libvulkan by name and does not know
   Nix's paths. They are loaded before OpenXR starts, from the program's RUNPATH.
 
@@ -79,4 +80,4 @@ having the focus, the keyboard does not. The controllers of the headset are not 
       SDL_VIDEODRIVER=offscreen XR_RUNTIME_JSON=.../share/openxr/1/openxr_monado.json indy89 --vr DISK
 
   Done with Monado 25.1 for EGL and GLX (Xvfb): the race runs at full speed,
-  clean exit. **Not yet seen in a real headset, nor tried with SteamVR.**
+  clean exit. SteamVR has been used with a Quest through ALVR.

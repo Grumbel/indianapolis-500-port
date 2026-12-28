@@ -43,7 +43,7 @@
           inherit version;
           src = self;
           nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
-          buildInputs = [ pkgs.sdl3 pkgs.zlib pkgs.openxr-loader ];
+          buildInputs = [ pkgs.sdl3 pkgs.zlib pkgs.openxr-loader pkgs.openvr ];
           cmakeFlags = [ "-DPROJECT_VERSION_FULL=${version}" ];
           doCheck = true;
           # SteamVR's runtime looks for these by name (src/gl/vr.cpp).

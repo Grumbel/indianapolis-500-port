@@ -123,6 +123,16 @@ if(INDY89_OPENXR)
   find_package(OpenXR CONFIG REQUIRED)
   target_compile_definitions(indy89 PRIVATE INDY89_OPENXR=1)
   target_link_libraries(indy89 PRIVATE OpenXR::openxr_loader ${CMAKE_DL_LIBS})
+  # SteamVR's proximity button and standby, for auto. The header is enough
+  # at build time; the library loads the user's runtime.
+  find_path(OPENVR_INCLUDE_DIR NAMES openvr/openvr.h)
+  find_library(OPENVR_LIBRARY NAMES openvr_api)
+  if(OPENVR_INCLUDE_DIR AND OPENVR_LIBRARY)
+    target_include_directories(indy89 SYSTEM PRIVATE ${OPENVR_INCLUDE_DIR})
+    target_compile_definitions(indy89 PRIVATE INDY89_OPENVR=1)
+    target_link_libraries(indy89 PRIVATE ${OPENVR_LIBRARY})
+  endif()
+  message(STATUS "OpenVR proximity: ${OPENVR_LIBRARY}")
 endif()
 message(STATUS "OpenXR (--vr): ${INDY89_OPENXR}")
 

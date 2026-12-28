@@ -22,6 +22,10 @@ typedef unsigned int EGLenum;
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
+#if defined(INDY89_OPENVR)
+#include <openvr/openvr.h>
+#endif
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
 #include <SDL3/SDL_opengl_glext.h>
@@ -130,6 +134,77 @@ game::Vec3 rotate(const XrQuaternionf& q, game::Vec3 v) {
   return v + t * q.w + game::cross(u, t);
 }
 
+// SteamVR's proximity button, read through a background OpenVR client. The
+// OpenXR session stays the one that draws. A headset without that sensor
+// falls back to the runtime's standby state.
+struct Wear {
+#if defined(INDY89_OPENVR)
+  vr::IVRSystem* system = nullptr;
+#endif
+  bool listening = false;
+  bool proximity = false;     // the button is being read
+  bool near = false;          // the sensor is covered
+  bool standby_known = false;
+  bool in_standby = false;
+  bool announced = false;
+
+  void start(const char* runtime) {
+#if defined(INDY89_OPENVR)
+    if (!runtime || !std::strstr(runtime, "SteamVR")) return;
+    vr::EVRInitError err = vr::VRInitError_None;
+    system = vr::VR_Init(&err, vr::VRApplication_Background);
+    if (err != vr::VRInitError_None || !system) {
+      system = nullptr;
+      std::fprintf(stderr, "indy89: the proximity sensor is not readable (%s)\n", vr::VR_GetVRInitErrorAsSymbol(err));
+      return;
+    }
+    listening = true;
+    poll();
+#else
+    (void)runtime;
+#endif
+  }
+  void stop() {
+#if defined(INDY89_OPENVR)
+    if (!system) return;
+    system = nullptr;
+    listening = false;
+    vr::VR_Shutdown();
+#endif
+  }
+  void poll() {
+#if defined(INDY89_OPENVR)
+    if (!system) return;
+    vr::VREvent_t event;
+    while (system->PollNextEvent(&event, sizeof event)) (void)event;
+    vr::ETrackedPropertyError error = vr::TrackedProp_Success;
+    const bool has = system->GetBoolTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
+                                                           vr::Prop_ContainsProximitySensor_Bool, &error);
+    if (error == vr::TrackedProp_Success && has) {
+      vr::VRControllerState_t state{};
+      if (system->GetControllerState(vr::k_unTrackedDeviceIndex_Hmd, &state, sizeof state)) {
+        proximity = true;
+        near = (state.ulButtonPressed & vr::ButtonMaskFromId(vr::k_EButton_ProximitySensor)) != 0;
+      }
+    } else if (error == vr::TrackedProp_Success) {
+      const auto level = system->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd);
+      if (level != vr::k_EDeviceActivityLevel_Unknown) {
+        standby_known = true;
+        in_standby = level == vr::k_EDeviceActivityLevel_Standby;
+      }
+    }
+    if (announced) return;
+    if (proximity) {
+      std::fprintf(stderr, "indy89: auto follows the proximity sensor\n");
+      announced = true;
+    } else if (standby_known) {
+      std::fprintf(stderr, "indy89: no proximity sensor; auto follows standby\n");
+      announced = true;
+    }
+#endif
+  }
+};
+
 }  // namespace
 
 struct Vr::Impl {
@@ -140,6 +215,7 @@ struct Vr::Impl {
   XrEnvironmentBlendMode blend = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
   bool running = false, frame_begun = false;
   bool presence_ext = false, user_present = true;
+  Wear wear;
   XrSessionState session_state = XR_SESSION_STATE_UNKNOWN;
   XrTime display_time = 0;
   XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
@@ -165,6 +241,8 @@ struct Vr::Impl {
   void end(bool show);
   void locate(Eye eyes[2], bool tracked);
   bool worn() const {
+    if (wear.proximity) return wear.near;
+    if (wear.standby_known) return !wear.in_standby;
     if (presence_ext) return user_present;
     return session_state == XR_SESSION_STATE_VISIBLE || session_state == XR_SESSION_STATE_FOCUSED;
   }
@@ -219,11 +297,8 @@ std::string Vr::Impl::init() {
   XrSystemProperties headset{XR_TYPE_SYSTEM_PROPERTIES};
   if (presence_available) headset.next = &presence;
   xrGetSystemProperties(instance, system, &headset);
-  // The sensor is what "taken off" means. Without one, the session leaving
-  // the visible states is as close as the runtime gets.
+  // Kept for a runtime that has neither SteamVR's sensor nor its standby.
   presence_ext = presence_available && presence.supportsUserPresence;
-  if (!presence_ext)
-    fprintf(stderr, "indy89: headset has no presence sensor; auto follows whether it is showing the picture\n");
 
   // Has to be asked before a session is created.
   PFN_xrGetOpenGLGraphicsRequirementsKHR requirements = nullptr;
@@ -278,10 +353,14 @@ std::string Vr::Impl::init() {
   }
   f.GenFramebuffers(1, &framebuffer);
   description = std::string(runtime.runtimeName) + ", " + headset.systemName + ", " + std::to_string(w) + "x" + std::to_string(h) + " per eye";
+  wear.start(runtime.runtimeName);
+  if (!wear.listening && !presence_ext)
+    fprintf(stderr, "indy89: headset has no presence sensor; auto follows whether it is showing the picture\n");
   return "";
 }
 
 void Vr::Impl::poll() {
+  wear.poll();
   XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
   while (xrPollEvent(instance, &event) == XR_SUCCESS) {
     if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) running = false;
@@ -372,6 +451,7 @@ Vr::~Vr() {
   if (p_->framebuffer) f.DeleteFramebuffers(1, &p_->framebuffer);
   if (p_->session != XR_NULL_HANDLE) xrDestroySession(p_->session);
   if (p_->instance != XR_NULL_HANDLE) xrDestroyInstance(p_->instance);
+  p_->wear.stop();
 }
 
 std::string Vr::init() { return p_->init(); }

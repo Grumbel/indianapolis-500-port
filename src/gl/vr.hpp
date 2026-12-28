@@ -34,8 +34,9 @@ public:
   // `window_when_off`: when the headset is not worn, wait the frame out and
   // return Window. The session stays up, with no picture sent to it.
   Step begin_frame(Eye eyes[2], bool window_when_off = false);
-  // Someone is wearing the headset. A presence sensor says so directly;
-  // otherwise this is whether the runtime is showing the picture.
+  // Someone is wearing the headset. The proximity sensor says so directly.
+  // Without one, this is SteamVR's standby, then a presence extension, then
+  // whether the runtime is showing the picture.
   bool worn() const;
   void submit(int eye, unsigned framebuffer);
   void end_frame();
