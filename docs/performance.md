@@ -1,5 +1,58 @@
 # Host time
 
+## Now: a picture for every refresh
+
+The R36S's panel does not run at 60 Hz: 640x480 at 77.4 Hz, 12.9 ms. (The
+emulated machine makes 59.8 frames per second. The 3D view moves on between
+them, so it is drawn at the display's rate.) Measured on the device on 29
+December 2026 with the launcher's clocks (performance governors) and 4x MSAA,
+in a race with 32 other cars, from a savestate on the straight between the
+stands (first number) and one in the turn. `--stats` prints these numbers.
+
+| | before | pictures per second | later than one refresh |
+|---|---:|---:|---:|
+| this device's settings: 3D cockpit, no OpenGL mirrors, flat light | 13 | 77.1, 76.8 | 2 and 3 of about 575 |
+| the menu's defaults, with the processor at 8x: original cockpit, mirrors, smooth light, haze | 9 | 75.6, 77.0 | 12 and 1 of about 585 |
+| everything: 3D cockpit, real mirrors, smooth light, haze | | 57.2, 64.1 | 109 of 438, 85 of 489 |
+
+The emulated processor's speed ("Processor" in the menu) costs the emulation's
+thread more than the 3D view does. At 8x, the default elsewhere, the intro ran at
+0.93x of real time and 225 of 500 frames in the race were not done in time. The
+default is 4x in this build: 1.00x, 6 of 600 in the intro and 12 of 500 in the race.
+
+With the governors that save power the first two were 62 and 57. `Indy89.sh`
+asks for the performance governors and puts the old ones back.
+
+What made the difference:
+
+- **Corners.** A car has 5586, almost all in its wheels, and 32 cars were
+  drawn twice, once as a shadow: 22 of 39 ms on the GPU. `car_mesh(detail)`
+  has coarser wheels for cars that are far away, and what is not in sight is
+  not drawn. The track is cut into pieces for that. Corners that are the same
+  are shared.
+- **Memory.** `--handheld`, the default in this build, draws right into the
+  window with the window's multisampling. The samples then never leave the
+  GPU's tile memory. The screen's picture is sent with 16 bits per pixel, and
+  only the lines that changed: 4 ms less on the CPU.
+- **Depth.** A shader that writes `gl_FragDepth` runs for pixels that are
+  hidden, too. With `--handheld` the hardware's depth is used. It is less exact
+  far away, so surfaces in the same place are numbered (`Mesh::rank_layers`)
+  and moved apart by a few steps of the depth buffer.
+- **The player's car is drawn first**, and a stencil keeps the world from being
+  drawn behind it.
+- **Shaders** are compiled for each kind of surface, without what it does not
+  need. Light is worked out in the corners with `--handheld`.
+- **The swap.** SDL 3.4 uses atomic mode setting by default. Without
+  `EGL_ANDROID_native_fence_sync`, which this driver lacks, it waits after each
+  swap until the picture is on the display. `SDL_KMSDRM_ATOMIC=0` queues the
+  picture. Mali's `eglSwapBuffers` still waits for the GPU, so the CPU's part
+  of a picture (3 to 4 ms) and the GPU's (8 ms) add up to the 12.9 ms.
+- **Regular motion.** The time of a picture follows the display's refreshes, and
+  that of an emulated frame is when it was due, not when it was done.
+- On a handheld the two real mirrors take turns.
+
+The rest of this page is from before that, and before the threads.
+
 What one frame costs on the host. Measured in December 2026 on an R36S
 (`r36s-white`: RK3326, four Cortex-A35 cores, the performance governor at
 1.512 GHz). The goal is the NTSC frame, 16.7 ms. The machine clock is

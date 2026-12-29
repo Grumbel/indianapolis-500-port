@@ -24,7 +24,11 @@ struct Settings {
   int widescreen = 1;   // the 3D view fills wide windows
   int fov = 90;         // degrees across the 4:3 picture, outside a headset
   int cockpit = 0;      // in the window: 0 = the original's picture, 1 = 3D
+#if defined(INDY89_GLES) && !defined(__EMSCRIPTEN__)
+  int cpu_speed = 4;    // what an R36S can do in time
+#else
   int cpu_speed = 8;
+#endif
   int pad_layout = 0;     // pad::LayoutKind: default, gas and brake on the right stick, custom
   pad::Layout pad_binds;  // the custom layout; the other two are built in
   int steering = 100;     // percent of full lock

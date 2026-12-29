@@ -199,3 +199,12 @@ The 3D view in the mirrors gets as much wider. This also works behind the game's
 With the 3D cockpit (`own_car`, also used by headsets) only the upper 116 lines of the original's
 screen are left, for lap information and messages. `src/look.hpp` turns the view; when it is not
 straight ahead, the cockpit is 3D whatever the setting is.
+
+## The port's tires
+
+`src/game/tire.cpp` makes the texture of the player's wheels when the program
+starts: tread (rubber grain, holes that show the wear), sidewall (ribs,
+lettering) and rim (spokes). Each exists in 7 versions, one sharp, six blurred along the
+turn by 1/64 to 1/2 of a turn. The shader mixes the two that are nearest to
+what the wheel turns in 1/120 s, a shutter that is open for half of a 60 Hz
+picture. The wheels turn at their true speed.

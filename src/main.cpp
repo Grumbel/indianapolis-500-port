@@ -192,6 +192,11 @@ struct Options {
   std::string disk, script, wav, save_dir;
   int scale = 3, cpu_speed = 0;
   bool fullscreen = false, headless = false, save = true, skip_intro = false, vr = false, stats = false;
+#if defined(INDY89_GLES) && !defined(__EMSCRIPTEN__)
+  bool handheld = true;  // see gl::Renderer
+#else
+  bool handheld = false;
+#endif
   int opengl = -1;  // -1: if there is a window
   int msaa = 8;
   long frames = -1;
@@ -226,6 +231,7 @@ void usage(FILE* out) {
           "  --script FILE      play back scripted input (see src/script.hpp)\n"
           "  --frames N         quit after N frames\n"
           "  --wav FILE         record the sound\n"
+          "  --handheld         draw as on the R36S: less memory traffic, less exact depth\n"
           "  --stats            print host time in the CPU, blitter, display and disk\n"
           "  --verbose          log disk accesses\n");
 }
@@ -361,6 +367,13 @@ public:
     // Set before SDL_Init so the video driver does not try GLX.
     SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
 #endif
+#ifdef SDL_HINT_KMSDRM_ATOMIC
+    // SDL's atomic way needs a fence extension that Mali's EGL does not have on
+    // the R36S. Without it each swap waits until the picture is on the display,
+    // and the GPU then waits for the CPU: every other refresh is missed. The
+    // old way queues the picture.
+    if (opt_.handheld) SDL_SetHint(SDL_HINT_KMSDRM_ATOMIC, "0");
+#endif
     if (!opt_.script.empty() && !load_script(opt_.script, script_)) {
       fprintf(stderr, "indy89: cannot read %s\n", opt_.script.c_str());
       return false;
@@ -468,9 +481,23 @@ private:
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
 #endif
-    win_ = SDL_CreateWindow(TITLE, 320 * opt_.scale, 240 * opt_.scale, flags | SDL_WINDOW_OPENGL);
+    if (opt_.handheld) {
+      // Of the window itself. Without it the renderer uses buffers of its own.
+      SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+      SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+      SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, opt_.msaa > 1);
+      SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, opt_.msaa > 1 ? opt_.msaa : 0);
+    }
+    for (int attempt = 0; !context_ && attempt < (opt_.handheld ? 2 : 1); ++attempt) {
+      if (attempt) {
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
+      }
+      if (win_) SDL_DestroyWindow(win_);
+      win_ = SDL_CreateWindow(TITLE, 320 * opt_.scale, 240 * opt_.scale, flags | SDL_WINDOW_OPENGL);
+      if (win_) context_ = SDL_GL_CreateContext(win_);
+    }
     if (!win_) return sdl_error("SDL_CreateWindow");
-    context_ = SDL_GL_CreateContext(win_);
     if (!context_) return sdl_error(
 #ifdef INDY89_GLES
         "OpenGL ES 3.0"
@@ -478,9 +505,12 @@ private:
         "OpenGL 3.3"
 #endif
     );
-    SDL_GL_SetSwapInterval(0);  // pace() keeps the time
+    // pace() keeps the time. A handheld's display is always the whole screen, and
+    // the emulation has a thread of its own: there every refresh gets a picture.
+    vsync_ = opt_.handheld && !opt_.headless && SDL_GL_SetSwapInterval(1);
+    if (!vsync_) SDL_GL_SetSwapInterval(0);
     scene_ = std::make_unique<game::SceneCapture>(m_);
-    gl_ = std::make_unique<gl::Renderer>(opt_.msaa);
+    gl_ = std::make_unique<gl::Renderer>(opt_.msaa, opt_.handheld);
     if (gl_->ok()) return true;
     fprintf(stderr, "indy89: OpenGL: %s\n", gl_->error().c_str());
     return false;
@@ -552,7 +582,7 @@ private:
         // Pace to the display refresh rate and pick up the latest frame when
         // it is time to draw, avoiding double-renders when emulation and
         // display are both near 60 Hz.
-        if (elapsed_ns < target_ns && !menu_dirty_) {
+        if (elapsed_ns < target_ns && !menu_dirty_ && !vsync_) {
           const auto wait = std::chrono::nanoseconds(target_ns - elapsed_ns);
           const uint64_t wait_until = now_ns + uint64_t(wait.count());
           for (;;) {
@@ -596,7 +626,7 @@ private:
         const PublishedFrame& pf = mailbox_.read_slot();
         double ahead = 0;
         if (want_smooth && pf.frame.has_scene && !pf.timeline.empty())
-          ahead = std::clamp(double(render_now - pf.published_ns) / 1e9, 0.0, 1.0 / pf.fps);
+          ahead = std::clamp((double(picture_time(render_now, target_ns)) - double(pf.published_ns)) / 1e9, 0.0, 2.0 / pf.fps);
         if (!vr_picture(pf, ahead)) present_frame(pf, ahead);
       } else {
         SDL_Delay(2);
@@ -613,6 +643,18 @@ private:
     if (emu_thread_.joinable()) emu_thread_.join();
     finish();
     return m_.halted() ? 1 : 0;
+  }
+
+  // When the picture that is drawn now counts as seen. The swap returns a bit
+  // earlier or later each time, but the display's refreshes are regular, and
+  // so has to be the motion.
+  uint64_t picture_time(uint64_t now, uint64_t period) {
+    if (!vsync_) return now;
+    const double next = picture_ns_ + double(period), error = double(now) - next;
+    if (std::abs(error) > 4 * double(period)) picture_ns_ = double(now);
+    else picture_ns_ = next + std::round(error / double(period)) * double(period);
+    picture_ns_ += (double(now) - picture_ns_) * 0.05;
+    return uint64_t(picture_ns_);
   }
 
   void emu_main() {
@@ -668,7 +710,9 @@ private:
     PublishedFrame& pf = mailbox_.write_slot();
     capture_frame(m_, *scene_, pf.frame);
     pf.timeline = timeline_;
-    pf.published_ns = mono_ns();
+    // When the frame is due, not when it is done: some take longer than others.
+    const double late = double(Sint64(SDL_GetPerformanceCounter() - next_frame_)) / double(SDL_GetPerformanceFrequency());
+    pf.published_ns = mono_ns() - uint64_t(int64_t(std::clamp(late, -0.1, 0.1) * 1e9));
     pf.fps = m_.frames_per_second();
     pf.cockpit = cockpit;
     mailbox_.publish();
@@ -798,6 +842,7 @@ private:
     return true;
   }
 
+#endif
   double display_refresh_rate() const {
     if (!win_) return 60.0;
     const SDL_DisplayID display = SDL_GetDisplayForWindow(win_);
@@ -805,7 +850,6 @@ private:
     if (!mode || mode->refresh_rate <= 0) return 60.0;
     return std::clamp(double(mode->refresh_rate), 30.0, 240.0);
   }
-#endif
 
   void send_key(uint8_t rawkey, bool down) {
 #ifndef __EMSCRIPTEN__
@@ -987,6 +1031,18 @@ private:
       fprintf(stderr, "render: %llu frames (%.1f fps)\n", (unsigned long long)stat_render_frames_, rfps);
       row("gl draw", stat_draw_, stat_render_frames_);
       row("gl swap", stat_swap_, stat_render_frames_);
+      if (stat_intervals_.size() > 1) {
+        std::vector<float> v = stat_intervals_;
+        std::sort(v.begin(), v.end());
+        double sum = 0;
+        for (float ms : v) sum += ms;
+        auto part = [&v](double p) { return double(v[size_t(p * double(v.size() - 1))]); };
+        const double refresh = 1000 / display_refresh_rate();
+        fprintf(stderr, "3D view: %zu pictures, %.1f fps; ms between them: median %.1f, 99%% %.1f, most %.1f; %td later than a refresh of %.1f ms\n",
+                v.size(), 1000 * double(v.size()) / sum, part(0.5), part(0.99), part(1),
+                v.end() - std::upper_bound(v.begin(), v.end(), float(refresh * 1.5)), refresh);
+      }
+      fprintf(stderr, "emulation: %llu frames not done in time\n", (unsigned long long)stat_late_);
     }
   }
 
@@ -1143,6 +1199,8 @@ private:
       stat_draw_ += t1 - t0;
       stat_swap_ += t2 - t1;
       ++stat_render_frames_;
+      if (pf.frame.has_scene && stat_last_ns_) stat_intervals_.push_back(float(double(t2 - stat_last_ns_) / 1e6));
+      stat_last_ns_ = pf.frame.has_scene ? t2 : 0;
     }
   }
 
@@ -2104,6 +2162,7 @@ private:
     }
     next_frame_ += Uint64(length * freq);
     Uint64 now = SDL_GetPerformanceCounter();
+    if (now > next_frame_) ++stat_late_;
     if (now > next_frame_ + Uint64(freq * 0.1)) next_frame_ = now;  // too slow: do not catch up
 #ifdef __EMSCRIPTEN__
     // The browser's frame callback is the wait. Sleeping here would need
@@ -2994,7 +3053,10 @@ private:
   bool threaded_ = false;
   bool menu_dirty_ = true;
   uint64_t stat_start_ = 0, stat_scene_ = 0, stat_publish_ = 0, stat_draw_ = 0, stat_swap_ = 0, stat_soft_ = 0, stat_pace_ = 0;
-  uint64_t stat_render_frames_ = 0;
+  uint64_t stat_render_frames_ = 0, stat_last_ns_ = 0, stat_late_ = 0;
+  std::vector<float> stat_intervals_;  // between pictures of the 3D view, ms
+  bool vsync_ = false;       // the swap waits for the display
+  double picture_ns_ = 0;    // see picture_time()
   bool stat_size_ = false;
 #ifndef __EMSCRIPTEN__
   bool emu_was_paused_ = false;
@@ -3205,6 +3267,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
     else if (a == "--frames") opt.frames = number();
     else if (a == "--wav") opt.wav = value();
     else if (a == "--stats") opt.stats = true;
+    else if (a == "--handheld") opt.handheld = true;
     else if (a == "--verbose") opt.machine.verbose = true;
     else if (a.size() > 1 && a[0] == '-') { fprintf(stderr, "indy89: unknown option %s\n", a.c_str()); return false; }
     else if (opt.disk.empty()) opt.disk = a;

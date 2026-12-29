@@ -37,6 +37,32 @@ void Mesh::smooth(float crease) {
   }
 }
 
+void Mesh::rank_layers() {
+  struct Triangle { Vec3 low, high, normal; float distance, layer; int rank; };
+  std::vector<Triangle> all;
+  all.reserve(vertices.size() / 3);
+  for (size_t i = 0; i + 2 < vertices.size(); i += 3) {
+    Triangle t{vertices[i].at, vertices[i].at, vertices[i].normal, 0, vertices[i].layer, 0};
+    for (size_t k = 1; k < 3; ++k) {
+      const Vec3 p = vertices[i + k].at;
+      t.low = {std::min(t.low.x, p.x), std::min(t.low.y, p.y), std::min(t.low.z, p.z)};
+      t.high = {std::max(t.high.x, p.x), std::max(t.high.y, p.y), std::max(t.high.z, p.z)};
+    }
+    t.distance = dot(t.normal, vertices[i].at);
+    // Layers only grow, so whatever is below this one is there already.
+    for (const Triangle& o : all) {
+      if (o.layer >= t.layer || o.rank < t.rank) continue;
+      if (o.low.x >= t.high.x + 1 || t.low.x >= o.high.x + 1 || o.low.y >= t.high.y + 1 || t.low.y >= o.high.y + 1 ||
+          o.low.z >= t.high.z + 1 || t.low.z >= o.high.z + 1) continue;
+      const float d = dot(o.normal, t.normal);
+      if (std::abs(d) < 0.9995f || std::abs(o.distance * (d < 0 ? -1.0f : 1.0f) - t.distance) > 2) continue;
+      t.rank = o.rank + 1;
+    }
+    for (size_t k = 0; k < 3; ++k) vertices[i + k].layer = float(t.rank);
+    all.push_back(t);
+  }
+}
+
 void Mesh::triangle(Vec3 a, Vec3 b, Vec3 c, Style style) {
   Vertex v;
   v.normal = v.smooth = face_normal({a, b, c});

@@ -28,6 +28,7 @@ struct Frame {
   std::array<uint8_t, game::PLANE_BYTES> overlay{};
   std::shared_ptr<const game::World> world;
   uint64_t world_serial = 0;
+  uint64_t serial = 0;  // another one for each picture; 0: always taken as new
 };
 
 struct Look {
@@ -59,7 +60,10 @@ class Renderer {
 public:
   // Needs a current OpenGL 3.3 core context, or OpenGL ES 3.0 (INDY89_GLES).
   // The same context has to stay current for every other call.
-  explicit Renderer(int samples);
+  // `handheld`: for GPUs that draw in tiles, with slow memory. Draws right into
+  // the window if that has multisampling of its own, and leaves the depth to
+  // the hardware. Far away it is less exact; elsewhere the picture is the same.
+  explicit Renderer(int samples, bool handheld = false);
   ~Renderer();
   Renderer(const Renderer&) = delete;
   Renderer& operator=(const Renderer&) = delete;
@@ -88,7 +92,21 @@ public:
 private:
   struct Target { unsigned fbo = 0, color = 0, depth = 0; };
   struct Range { int first = 0, count = 0; };
-  struct Buffer { unsigned vao = 0, vbo = 0; };
+  // Some triangles that follow each other, and the sphere around them.
+  struct Piece {
+    Range range;
+    game::Vec3 center;
+    float radius = 0;
+    float seen_from = 0;  // not drawn from farther away, if not 0
+  };
+  using Pieces = std::vector<Piece>;
+  struct Buffer { unsigned vao = 0, vbo = 0, ibo = 0; };
+  // Vertices and indices of several meshes for one buffer.
+  struct Batch {
+    std::vector<game::Vertex> vertices;
+    std::vector<uint32_t> indices;
+    Range add(const game::Mesh& mesh);  // of indices
+  };
   struct Tex {
     unsigned id = 0;
     int w = 0, h = 0;
@@ -107,9 +125,15 @@ private:
     int picture = -1, premultiplied = -1;
   };
 
-  unsigned program(const char* vertex, const char* fragment);
+  struct SceneProgram { unsigned id = 0; SceneUniforms u; };
+
+  unsigned program(const char* vertex, const char* fragment, const char* defines = "");
+  SceneProgram scene_program(const char* defines);
   SceneUniforms scene_uniforms(unsigned p) const;
   Buffer buffer();
+  static void fill(const Buffer& b, const Batch& batch);
+  static Pieces pieces(const Batch& batch, Range all);
+  static void draw_pieces(const View& view, const Pieces& pieces, float margin);
   void resize(int w, int h);
   // Renders to resolved_ (or directly to framebuffer 0 when `to_screen` is true) at w_ x h_.
   void render(const Frame& frame, const game::Snapshot* snapshot, Look look, const Window& window, int w, int h, bool to_screen);
@@ -123,7 +147,7 @@ private:
   // Both into mirrors_tex_.
   void draw_mirrors(const std::array<View, 2>& views, Look look, const View* seat = nullptr);
   void resize_mirrors(int w, int h);
-  void begin_picture(int w, int h);  // clears multisampled_
+  void begin_picture(int w, int h, bool to_window = false);  // clears multisampled_, or the window
   void resolve(unsigned target_fbo); // copies it to target_fbo and goes on there
   void invalidate_depth(unsigned fbo);
   void upload_tex(Tex& tex, int w, int h, const uint32_t* pixels);
@@ -136,50 +160,60 @@ private:
   void upload_moving(const game::Snapshot& snapshot);
   // Draws the scene to the current framebuffer, into the current viewport,
   // which is `width` pixels wide. With a seat, also draw the car's shadow.
-  void set_scene_uniforms(const SceneUniforms& u, const View& view, Look look, int width) const;
+  void set_scene_uniforms(const SceneProgram& p, const View& view, Look look, int width, float rows_scale, float rows_bias) const;
   void draw_scene(const View& view, Look look, int width, const View* seat, float rows_scale, float rows_bias);
-  // The player's car around `seat`, over everything. After draw_scene().
-  void draw_own_car(const View& seat, Look look, bool aimed_mirrors);
+  // The player's car around `seat`, seen from `view`. Before draw_scene(), which
+  // then leaves out what is behind it.
+  void draw_own_car(View view, const View& seat, Look look, int width, bool aimed_mirrors, float rows_scale, float rows_bias);
 
   std::string error_;
   int samples_;
+  bool handheld_ = false, to_window_ = false;  // to_window_: the window can take the 3D view
   int w_ = 0, h_ = 0;
   Target multisampled_, resolved_;
   Target mirrors_multisampled_, mirrors_resolved_;  // for headsets: both next to each other
   unsigned mirrors_tex_ = 0;
   int mirrors_w_ = 0, mirrors_h_ = 0;
-  unsigned scene_opaque_program_ = 0, scene_program_ = 0, screen_program_ = 0, panel_program_ = 0, empty_vao_ = 0;
-  SceneUniforms scene_opaque_u_, scene_u_;
+  bool next_mirror_ = false;  // on a handheld, which only draws one for each picture
+  // Of the same shader: only what each part of the scene needs.
+  SceneProgram opaque_, solid_program_, sky_program_, blended_, panel_surface_, tire_;
+  unsigned screen_program_ = 0, panel_program_ = 0, empty_vao_ = 0;
   PanelUniforms panel_u_;
   Buffer world_, moving_, car_, own_;
-  Range sky_, ground_, banking_, markings_, solid_, lines_, trees_;       // in world_
+  Range sky_, ground_;                       // in world_
+  Pieces banking_, markings_, solid_, lines_, trees_;  // the same
   Range moving_solid_, smoke_;               // in moving_
-  Range car_range_;                          // in car_
-  Range own_body_, own_wheel_[game::WHEEL_COUNT], own_damaged_wheel_[game::WHEEL_COUNT], own_mirror_[2];  // in own_
+  Range car_range_[game::CAR_DETAILS];       // in car_
+  // In own_. What shows the game's picture and the tires have shaders of their own.
+  struct Part { Range plain, special; };
+  Part own_body_, own_wheel_[game::WHEEL_COUNT], own_damaged_wheel_[game::WHEEL_COUNT], own_mirror_[2];
   bool in_car_ = false;                      // since prepare(): the original shows its cockpit
   bool cockpit_beside_ = false;              // since prepare(): it reaches the edges, maybe with a menu in front
   float steering_ = 0;
   uint8_t damaged_wheels_ = 0;
   std::array<double, game::WHEEL_COUNT> wheel_turns_{};
-  std::array<double, game::WHEEL_COUNT> streak_turns_{};
   std::array<float, game::WHEEL_COUNT> wheel_speed_{};
   int session_ = 2;  // practice 0, qualifying 1, race 2; a race shows every stand
   uint8_t own_color_[2] = {};
   std::vector<game::Car> cars_;
   uint64_t world_serial_ = 0;
+  uint64_t prepared_ = 0;                    // Frame::serial of what is in the textures
+  bool prepared_in_scene_ = false, prepared_mirrors_ = false;
   Tex side_tex_[2];  // left, right
   Tex screen_tex_, palette_tex_, menu_tex_;
-  unsigned crowd_tex_ = 0;
+  unsigned crowd_tex_ = 0, tire_tex_ = 0;
   int crowd_w_ = 0, crowd_h_ = 0, crowd_layers_ = 0;
   uint32_t sky_color_ = 0;
   std::vector<uint32_t> crowd_palette_;
+  std::vector<decltype(amiga::LineInfo::palette)> palettes_;  // that palette_tex_ was made of
   std::vector<uint32_t> palette_buf_, crowd_pixels_buf_, side_buf_;
   std::vector<game::Vertex> moving_buf_;
   bool menu_ = false;
   bool in_mirrors_ = false, mirrors_ready_ = false;  // since prepare(): they are seen, and mirrors_tex_ is good for both eyes
   bool in_scene_ = false;  // since prepare(): there is a 3D view
   game::Camera camera_;
-  std::vector<uint32_t> pixels_;
+  std::vector<uint32_t> pixels_;  // what is in screen_tex_
+  std::vector<uint16_t> screen_buf_;
 };
 
 // The scene that belongs to the picture now on display, or null.

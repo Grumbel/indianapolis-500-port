@@ -88,6 +88,7 @@ add_library(game STATIC
   src/game/locate.cpp
   src/game/scene.cpp
   src/game/timeline.cpp
+  src/game/tire.cpp
   src/game/world.cpp)
 target_link_libraries(game PUBLIC amiga)
 target_compile_options(game PRIVATE -Wall -Wextra)

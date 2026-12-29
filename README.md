@@ -40,7 +40,7 @@ file. A Nix build of a `-dev` version appends `.<commit count>+g<short hash>`
 dumps that take any answer to the question at the start). "Skip intro" in the
 port's menu keeps that choice for later starts. `--disk-speed 10`
 shortens loading. The processor
-runs at 8 times the speed of an Amiga 500 unless changed in the menu or with
+runs at 8 times (R36S: 4 times) the speed of an Amiga 500 unless changed in the menu or with
 `--cpu-speed 1`: the original drew only 4 or 5 pictures per second.
 
 ### OpenGL

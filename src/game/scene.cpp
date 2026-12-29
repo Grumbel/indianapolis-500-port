@@ -84,7 +84,6 @@ void SceneCapture::detach() {
   current_ = nullptr;
   scenes_[0] = scenes_[1] = Scene{};
   wheel_turns_.fill(0);
-  streak_turns_.fill(0);
   m_.clear_hooks(this);
   m_.watch_size = 0;
 }
@@ -145,18 +144,12 @@ void SceneCapture::begin_scene() {
     const uint8_t fail = m_.read8(operand(REF_DAMAGE));
     const uint32_t speeds = operand(REF_WHEEL_SPEEDS);
     const double dt = double(steps) / 15.0;
-    // Matches physical rotation at low speed and saturates safely below Nyquist
-    // (12 cycles/s for 4 tread streaks = 0.20/frame at 60 Hz).
-    constexpr double MAX_VIS_REV_S = 3.0;
     for (int i = 0; i < 4; ++i) {
       if (fail & (1u << DMG_BIT[i])) s->damaged_wheels |= uint8_t(1u << i);
       const double units_per_sec = double(word(speeds + SPD_OFF[i])) * (2.0 / 256.0) * 15.0;
       const double rev_s = units_per_sec / (2.0 * double(PI) * double(wheel_radius(i)));
-      const double vis_rev_s = rev_s / (1.0 + std::abs(rev_s) / MAX_VIS_REV_S);
       wheel_turns_[size_t(i)] += rev_s * dt;
-      streak_turns_[size_t(i)] += vis_rev_s * dt;
       s->wheel_turns[size_t(i)] = wheel_turns_[size_t(i)];
-      s->streak_turns[size_t(i)] = streak_turns_[size_t(i)];
       s->wheel_speed[size_t(i)] = float(rev_s);
     }
   }

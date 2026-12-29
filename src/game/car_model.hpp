@@ -10,8 +10,12 @@
 namespace game {
 
 // The model: x forward, y right, z up from the ground. Vertices have kind 3;
-// colors 16 and 17 stand for Car::color.
-Mesh car_mesh();
+// colors 16 and 17 stand for Car::color. Almost all of its triangles are in the
+// wheels: from far away the coarser details look the same. 0 is the finest.
+constexpr int CAR_DETAILS = 4;
+Mesh car_mesh(int detail = 0);
+// Everything of a car is so close to a point so far above its origin.
+constexpr float CAR_MIDDLE = 8, CAR_REACH = 50;
 
 // Where the model's axes are in the world.
 // The player's car as the driver sees it from inside, for headsets: the same model
@@ -20,7 +24,7 @@ Mesh car_mesh();
 // the origin, so they can steer, spin and show tire damage.
 constexpr int WHEEL_COUNT = 4;
 struct OwnCar { Mesh body, wheel[WHEEL_COUNT], damaged_wheel[WHEEL_COUNT], mirror[2]; };
-OwnCar own_car();
+OwnCar own_car(int wheel_corners = 48);
 constexpr Vec3 DRIVER{7, 0, CAR_HEIGHT};  // the eyes, in the model
 Vec3 wheel_center(int wheel);             // center of each wheel (0 FL, 1 FR, 2 RL, 3 RR)
 float wheel_radius(int wheel);            // outer radius of an intact tire

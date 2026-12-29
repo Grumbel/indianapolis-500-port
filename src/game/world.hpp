@@ -22,7 +22,7 @@ enum class Surface : uint8_t {
   Disc,        // smoke: u and v run from -1 to 1
   Screen,      // the game's own picture: u and v in lores pixels
   Glass,       // of the mirrors, the same
-  Tire,        // spinning tire: u = around wheel [0,1], v = profile band
+  Tire,        // spinning tire: u = around the wheel [0,1], v = 2 * TireTexture::Band + [0,1], or 6 + for a mirrored sidewall
 };
 
 struct Style {
@@ -63,6 +63,9 @@ public:
   // Fills in the smooth normals: faces that meet in a point are averaged,
   // unless there is an edge of more than `crease` radians between them.
   void smooth(float crease);
+  // For a depth buffer without the precision for `layer`: replaces it by a
+  // number as small as possible. Surfaces in the same place still differ.
+  void rank_layers();
 
 private:
   void add(const Vertex& v) { vertices.push_back(v); vertices.back().layer = layer; vertices.back().range = range; }

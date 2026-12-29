@@ -29,6 +29,9 @@ Interceptor port, whose 68000 core and blitter logic are used here.
   `src/gl/renderer.*` draws it all with OpenGL.
 - `src/gl/vr.*` – OpenXR session (`--vr`, or Graphics, VR Headset: on, off or auto, docs/vr.md); `src/gl/view.hpp` has the
   geometry of the eyes. `vrshot` in a script tests it without a headset.
+- `src/game/tire.*` – the texture of the player's tires, also blurred by their motion.
+- `--handheld` (default on the R36S) – `gl::Renderer`'s way for tile based GPUs; works on
+  the desktop for tests. Shader changes have to be looked at with and without it.
 - `docs/graphics.md` – the game's 3D graphics: formats, routines, addresses.
 - `docs/performance.md` – host time per frame on the R36S, and `--stats`.
 - `docs/simulation.md`, `docs/replay.md` – physics, other drivers, replay.

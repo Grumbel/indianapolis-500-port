@@ -73,6 +73,17 @@ inline View mirror_view(const game::Camera& c, bool right, int wider = 0) {
   return v;
 }
 
+// Can something inside of this sphere be on the picture? `margin`: tangent of
+// how much wider it may become on the screen, for lines.
+inline bool in_sight(const View& v, game::Vec3 center, float radius, float margin = 0) {
+  const game::Vec3 d = center - v.eye;
+  const float x = dot(d, v.right), y = dot(d, v.up), z = dot(d, v.forward);
+  if (z + radius < v.nearest) return false;
+  // Distance to the plane through the eye and an edge of the picture.
+  auto beyond = [&](float a, float edge) { return a - edge * z > radius * std::sqrt(1 + edge * edge); };
+  return !beyond(x, v.right_edge + margin) && !beyond(-x, -v.left + margin) && !beyond(y, v.top + margin) && !beyond(-y, -v.bottom + margin);
+}
+
 // An eye of a headset, relative to the seat: x to the right, y up, z forward.
 struct Eye {
   game::Vec3 right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, 1};

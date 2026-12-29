@@ -44,5 +44,22 @@ fi
 $GPTOKEYB "indy89" &
 pm_platform_helper "$GAMEDIR/indy89"
 export LD_LIBRARY_PATH="$GAMEDIR/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# A picture for each refresh of the display needs the full clocks: the governors
+# that save power lower them between the pictures. Put back afterwards.
+governors=()
+for g in /sys/devices/system/cpu/cpufreq/policy0/scaling_governor \
+         /sys/devices/platform/*.gpu/devfreq/*.gpu/governor \
+         /sys/devices/platform/dmc/devfreq/dmc/governor; do
+  [ -e "$g" ] && governors+=("$g" "$(cat "$g")")
+done
+set_governor() { echo "$2" | ${ESUDO:-} tee "$1" > /dev/null 2>&1; }
+restore_governors() {
+  for ((i = 0; i < ${#governors[@]}; i += 2)); do set_governor "${governors[i]}" "${governors[i + 1]}"; done
+}
+trap restore_governors EXIT
+for ((i = 0; i < ${#governors[@]}; i += 2)); do set_governor "${governors[i]}" performance; done
+
 ./indy89 --fullscreen --msaa 4 --save-dir "$GAMEDIR/conf"
+restore_governors
 pm_finish
