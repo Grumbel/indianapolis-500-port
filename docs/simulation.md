@@ -20,6 +20,40 @@ come from experiments, *guess* means what it says; the rest is from the code.
 - Speed `$924c2`: 256 = one track unit per step = 3.41 mph.
 - `$931f4` is the random number generator.
 
+## Who starts a step
+
+Nothing in the game measures time to scale its motion. A step is requested by the
+timer and carried out by a software interrupt; drawing runs in the main loop.
+
+- `$9273c`, the 60 Hz timer (level 2): sound (`$92c24`), then counts four
+  ticks in `$9af8e` and marks a step as due (`$9afa3` bit 0). If the one before is
+  still due, it raises the software interrupt. `$9af94` counts ticks since then.
+- `$94180`, the end of a picture: if four ticks have passed and a step is due, it
+  raises the interrupt right away. It then waits for the vertical blank to swap (`$941ba`).
+- `$893fa`, the software interrupt (level 1): adds one to `$9243e` and does the step.
+- `$88d5e`, the main loop: waits until `$9243e` is not 0, copies the state
+  with the interrupt masked, sets it to 0 and draws. A slow CPU therefore skips pictures,
+  not steps.
+- `$93ea8`, the vertical blank: swap, palette fades, mouse, turning wheels. Not the
+  simulation.
+
+*Measured*, 3600 frames from a savestate in a race with the throttle held: the player's
+car and the other cars are the same after each of the 906 steps at CPU 1x, 4x, 8x and 16x.
+The CPU's speed only changes when the picture of a step is ready:
+
+| CPU | steps per picture | drawing, median | start of the step to the swap, mean |
+|---|---:|---:|---:|
+| 1x | 3.2 | 191 ms | |
+| 4x | 1.05 | 53 ms | 39 ms (some pictures show a later step) |
+| 8x | 1.00 | 34 ms | 42 ms |
+| 16x | 1.00 | 26 ms | 34 ms |
+| free, see below | 1.00 | 0 | 8.5 ms, the wait for the vertical blank |
+
+About 18 ms of the drawing do not shrink with the CPU: the blitter keeps its real speed.
+"Free" was an experiment, not in the port: from `$893fa` to `$8c6fc` and from `$88d66` to
+`$941ba` CPU and blitter take no emulated time. The steps stayed the same there, too.
+A step is about 8 300 instructions, the original's picture about 88 000.
+
 ## One step (`$89448`)
 
 | Address | What |
