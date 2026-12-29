@@ -50,6 +50,11 @@ What made the difference:
 - **Regular motion.** The time of a picture follows the display's refreshes, and
   that of an emulated frame is when it was due, not when it was done.
 - On a handheld the two real mirrors take turns.
+- **The port's menu** is drawn by the CPU, 960x720. `Menu::draw` keeps the last
+  picture until something on the page changes, and the texture is only sent
+  then. The empty card is kept too, and only the ends of a row are worked out
+  pixel by pixel. On a desktop a change went from 6 to 10 ms to 0.2 to 1.1 ms
+  (not measured on the device).
 
 The rest of this page is from before that, and before the threads.
 

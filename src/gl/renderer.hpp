@@ -87,7 +87,7 @@ public:
   std::vector<uint32_t> read() const;
 
   // Drawn over everything: premultiplied ARGB, or null for nothing.
-  void set_menu(const uint32_t* pixels, int w, int h);
+  void set_menu(const uint32_t* pixels, int w, int h, unsigned revision);
 
 private:
   struct Target { unsigned fbo = 0, color = 0, depth = 0; };
@@ -209,6 +209,7 @@ private:
   std::vector<uint32_t> palette_buf_, crowd_pixels_buf_, side_buf_;
   std::vector<game::Vertex> moving_buf_;
   bool menu_ = false;
+  unsigned menu_revision_ = 0;               // of the picture in menu_tex_
   bool in_mirrors_ = false, mirrors_ready_ = false;  // since prepare(): they are seen, and mirrors_tex_ is good for both eyes
   bool in_scene_ = false;  // since prepare(): there is a 3D view
   game::Camera camera_;

@@ -61,9 +61,9 @@ public:
   enum class Key { Up, Down, Left, Right, Select, Back, Clear };
 
   bool open() const { return !stack_.empty(); }
-  void push(MenuPage page) { stack_.push_back(std::move(page)); message.clear(); }
-  void pop() { if (open()) stack_.pop_back(); }
-  void close() { stack_.clear(); }
+  void push(MenuPage page) { stack_.push_back(std::move(page)); message.clear(); shown_.clear(); }
+  void pop() { if (open()) stack_.pop_back(); shown_.clear(); }
+  void close() { stack_.clear(); shown_.clear(); }
   // Selects the item with this text on the open page.
   void focus(const std::string& text) {
     if (!open()) return;
@@ -100,14 +100,20 @@ public:
     else if (item.select && k == Key::Select) item.select();
   }
 
-  // W x H pixels, ARGB with premultiplied alpha.
-  const std::vector<uint32_t>& draw() {
-    pixels_.assign(size_t(W * H), 0);
-    if (!open()) return pixels_;
+  // Another number whenever draw() has made another picture. Never 0.
+  unsigned revision() const { return revision_; }
 
-    // Subtle full-screen scrim so bright skies and gauges soften behind the card.
-    const uint32_t scrim = premul(0x46060B14);
-    std::fill(pixels_.begin(), pixels_.end(), scrim);
+  // W x H pixels, ARGB with premultiplied alpha. Draws only if something on
+  // the page is different from the last time: this is slow on a handheld.
+  const std::vector<uint32_t>& draw() {
+    std::string now = open() ? contents() : "closed";
+    if (now == shown_) return pixels_;
+    shown_ = std::move(now);
+    ++revision_;
+    if (!open()) {
+      pixels_.assign(size_t(W * H), 0);
+      return pixels_;
+    }
 
     const MenuPage& p = stack_.back();
     const int n = int(p.items.size());
@@ -120,12 +126,22 @@ public:
     const int total_h = card_h + (show_hints ? HINT_GAP + HINT_H : 0);
     const int top = std::max(14, (H - total_h) / 2);
 
-    // Card shadow and body.
-    draw_shadow(X, top, CARD_W, card_h, RADIUS, 14, 6);
-    draw_round_rect_vgrad(X, top, CARD_W, card_h, RADIUS, 0xEA141C2B, 0xEE0D131E);
-    // Crimson racing header with rounded top corners and bottom accent stripe.
-    draw_header(X, top, CARD_W, HEADER_H, RADIUS);
-    draw_round_rect_border(X, top, CARD_W, card_h, RADIUS, 1.25f, 0x883A4C6A);
+    // What stays the same while the selection moves is kept.
+    if (card_.empty() || card_top_ != top || card_h_ != card_h) {
+      // Subtle full-screen scrim so bright skies and gauges soften behind the card.
+      pixels_.assign(size_t(W * H), premul(0x46060B14));
+      // Card shadow and body.
+      draw_shadow(X, top, CARD_W, card_h, RADIUS, 14, 6);
+      draw_round_rect_vgrad(X, top, CARD_W, card_h, RADIUS, 0xEA141C2B, 0xEE0D131E);
+      // Crimson racing header with rounded top corners and bottom accent stripe.
+      draw_header(X, top, CARD_W, HEADER_H, RADIUS);
+      draw_round_rect_border(X, top, CARD_W, card_h, RADIUS, 1.25f, 0x883A4C6A);
+      card_ = pixels_;
+      card_top_ = top;
+      card_h_ = card_h;
+    } else {
+      pixels_ = card_;
+    }
 
     print(X + 28, text_top(menu_font::title::FONT, top, HEADER_H, 18), menu_font::title::FONT, p.title, 0xFFFFFFFF);
 
@@ -198,6 +214,8 @@ public:
 
   // Full-screen card for a message with no game behind it. W x H, ARGB.
   const std::vector<uint32_t>& draw_notice(const std::string& title, const std::vector<NoticeText>& paragraphs) {
+    shown_.clear();
+    ++revision_;
     pixels_.assign(size_t(W * H), 0xFF0D131E);
     constexpr int CARD_W = 780, X = (W - CARD_W) / 2, RADIUS = 16;
     constexpr int HEADER_H = 54, PAD_X = 28, PAD_Y = 22;
@@ -233,6 +251,24 @@ public:
   }
 
 private:
+  // Everything draw() shows, to notice a change. The pictures belong to the
+  // page: they do not change while it is open.
+  std::string contents() const {
+    const MenuPage& p = stack_.back();
+    std::string s = p.title + '\0' + message + '\0' + std::to_string(p.at) + '\0';
+    for (const MenuItem& item : p.items) {
+      s += item.text + '\0';
+      if (item.value) s += item.value();
+      s += '\0';
+      s += item.value_glyph ? char(item.value_glyph()) : '\0';
+    }
+    for (const MenuHint& hint : hints) {
+      s += char(hint.glyph);
+      s += hint.label + '\0';
+    }
+    return s;
+  }
+
   static uint32_t premul(uint32_t argb) {
     const uint32_t a = argb >> 24;
     const uint32_t r = ((argb >> 16) & 0xFF) * a / 255;
@@ -295,20 +331,56 @@ private:
     return std::sqrt(dx * dx + dy * dy);
   }
 
+  // Pixels x0 to x1 of a row in one colour. Neighbours are mostly alike.
+  void blend_run(int x0, int x1, int y, uint32_t argb) {
+    if (x0 >= x1 || (argb >> 24) == 0) return;
+    uint32_t* const row = &pixels_[size_t(y * W)];
+    if ((argb >> 24) == 255) { std::fill(row + x0, row + x1, argb); return; }
+    uint32_t before = row[x0];
+    blend_pixel(x0, y, argb);
+    uint32_t after = row[x0];
+    for (int i = x0 + 1; i < x1; ++i) {
+      if (row[i] != before) {
+        before = row[i];
+        blend_pixel(i, y, argb);
+        after = row[i];
+      }
+      row[i] = after;
+    }
+  }
+
+  // One row of a shape made of a rounded rectangle. `color(d)` is the colour at
+  // the distance d from its edge, and has to be the same everywhere deeper
+  // inside than 3 pixels. Only the left and right ends are done pixel by pixel.
+  template <typename Color>
+  void shade_row(int j, int x0, int x1, float cx, float cy, float hw, float hh, float r, Color color) {
+    const float py = j + 0.5f;
+    const bool rounded = std::abs(py - cy) > hh - r - 4;  // here the distance depends on the row
+    const float inset = rounded ? r + 1 : 4.0f;
+    const int a = std::clamp(int(std::ceil(cx - hw + inset)), x0, x1);
+    const int b = std::clamp(int(std::floor(cx + hw - inset)), a, x1);
+    auto at = [&](int i) { return color(sdf_round_rect(i + 0.5f, py, cx, cy, hw, hh, r)); };
+    for (int i = x0; i < a; ++i) blend_pixel(i, j, at(i));
+    if (a < b) blend_run(a, b, j, at((a + b) / 2));
+    for (int i = b; i < x1; ++i) blend_pixel(i, j, at(i));
+  }
+
+  static uint32_t cover(uint32_t argb, float d) {
+    const float cov = std::clamp(0.5f - d, 0.0f, 1.0f);
+    return cov > 0.0f ? scale_alpha(argb, cov) : 0;
+  }
+
   void draw_shadow(int x, int y, int w, int h, float r, int spread, int y_off) {
     const float cx = x + w * 0.5f, cy = y + y_off + h * 0.5f;
     const float hw = w * 0.5f, hh = h * 0.5f;
     const int x0 = std::max(0, x - spread), x1 = std::min(W, x + w + spread);
     const int y0 = std::max(0, y + y_off - spread), y1 = std::min(H, y + y_off + h + spread);
-    for (int j = y0; j < y1; ++j) {
-      const float py = j + 0.5f;
-      for (int i = x0; i < x1; ++i) {
-        const float d = sdf_round_rect(i + 0.5f, py, cx, cy, hw, hh, r);
-        if (d >= float(spread)) continue;
+    for (int j = y0; j < y1; ++j)
+      shade_row(j, x0, x1, cx, cy, hw, hh, r, [&](float d) -> uint32_t {
+        if (d >= float(spread)) return 0;
         const float t = d <= 0.0f ? 1.0f : 1.0f - d / float(spread);
-        blend_pixel(i, j, scale_alpha(0x70000000, t * t));
-      }
-    }
+        return scale_alpha(0x70000000, t * t);
+      });
   }
 
   void draw_round_rect(int x, int y, int w, int h, float r, uint32_t argb) {
@@ -323,11 +395,7 @@ private:
     for (int j = y0; j < y1; ++j) {
       const float py = j + 0.5f;
       const uint32_t col = top_col == bot_col ? top_col : lerp_color(top_col, bot_col, (py - y) / std::max(float(h), 1.0f));
-      for (int i = x0; i < x1; ++i) {
-        const float d = sdf_round_rect(i + 0.5f, py, cx, cy, hw, hh, r);
-        const float cov = std::clamp(0.5f - d, 0.0f, 1.0f);
-        if (cov > 0.0f) blend_pixel(i, j, scale_alpha(col, cov));
-      }
+      shade_row(j, x0, x1, cx, cy, hw, hh, r, [&](float d) { return cover(col, d); });
     }
   }
 
@@ -336,15 +404,10 @@ private:
     const float hw = w * 0.5f, hh = h * 0.5f;
     const int x0 = std::max(0, x - 2), x1 = std::min(W, x + w + 2);
     const int y0 = std::max(0, y - 2), y1 = std::min(H, y + h + 2);
-    for (int j = y0; j < y1; ++j) {
-      const float py = j + 0.5f;
-      for (int i = x0; i < x1; ++i) {
-        const float d = sdf_round_rect(i + 0.5f, py, cx, cy, hw, hh, r);
-        const float edge = std::abs(d + thickness * 0.5f) - thickness * 0.5f;
-        const float cov = std::clamp(0.5f - edge, 0.0f, 1.0f);
-        if (cov > 0.0f) blend_pixel(i, j, scale_alpha(argb, cov));
-      }
-    }
+    for (int j = y0; j < y1; ++j)
+      shade_row(j, x0, x1, cx, cy, hw, hh, r, [&](float d) {
+        return cover(argb, std::abs(d + thickness * 0.5f) - thickness * 0.5f);
+      });
   }
 
   void draw_header(int x, int y, int w, int h, float r) {
@@ -357,11 +420,7 @@ private:
       const float t = (py - y) / std::max(float(h), 1.0f);
       uint32_t col = j >= y + h - 2 ? 0xFFF04A42u : lerp_color(0xFFC02428, 0xFF821418, t);
       if (j == y + 1) col = lerp_color(col, 0xFFFFFFFF, 0.14f);
-      for (int i = x0; i < x1; ++i) {
-        const float d = sdf_round_rect(i + 0.5f, py, cx, cy, hw, hh, r);
-        const float cov = std::clamp(0.5f - d, 0.0f, 1.0f);
-        if (cov > 0.0f) blend_pixel(i, j, scale_alpha(col, cov));
-      }
+      shade_row(j, x0, x1, cx, cy, hw, hh, r, [&](float d) { return cover(col, d); });
     }
   }
 
@@ -383,6 +442,13 @@ private:
     }
   }
 
+  // Between two colours, t of 256.
+  static uint32_t mix(uint32_t c0, uint32_t c1, uint32_t t) {
+    const uint32_t rb = ((c0 & 0xFF00FF) * (256 - t) + (c1 & 0xFF00FF) * t + 0x800080) >> 8;
+    const uint32_t g = ((c0 & 0x00FF00) * (256 - t) + (c1 & 0x00FF00) * t + 0x008000) >> 8;
+    return 0xFF000000 | (rb & 0xFF00FF) | (g & 0x00FF00);
+  }
+
   void blit_picture(int x, int y, int w, int h, const uint32_t* from, float r) {
     const float cx = x + w * 0.5f, cy = y + h * 0.5f;
     const float hw = w * 0.5f, hh = h * 0.5f;
@@ -399,9 +465,8 @@ private:
         const float fx = std::clamp(sx - x0, 0.0f, 1.0f);
         const uint32_t c00 = from[y0 * PIC_W + x0], c10 = from[y0 * PIC_W + x1];
         const uint32_t c01 = from[y1 * PIC_W + x0], c11 = from[y1 * PIC_W + x1];
-        const uint32_t top_c = lerp_color(0xFF000000 | c00, 0xFF000000 | c10, fx);
-        const uint32_t bot_c = lerp_color(0xFF000000 | c01, 0xFF000000 | c11, fx);
-        blend_pixel(x + i, y + j, scale_alpha(lerp_color(top_c, bot_c, fy), cov));
+        const uint32_t tx = uint32_t(fx * 256), ty = uint32_t(fy * 256);
+        blend_pixel(x + i, y + j, scale_alpha(mix(mix(c00, c10, tx), mix(c01, c11, tx), ty), cov));
       }
     }
   }
@@ -613,4 +678,8 @@ private:
 
   std::vector<MenuPage> stack_;
   std::vector<uint32_t> pixels_;
+  std::string shown_;            // contents() of pixels_, empty if they have to be drawn
+  unsigned revision_ = 0;
+  std::vector<uint32_t> card_;   // the empty card, for a page of this size
+  int card_top_ = 0, card_h_ = 0;
 };

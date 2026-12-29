@@ -1471,9 +1471,10 @@ void Renderer::mirror(int w, int h) {
   f.BlitFramebuffer(x, y, x + pw, y + ph, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 }
 
-void Renderer::set_menu(const uint32_t* pixels, int w, int h) {
+void Renderer::set_menu(const uint32_t* pixels, int w, int h, unsigned revision) {
   menu_ = pixels != nullptr;
-  if (!menu_) return;
+  if (!menu_ || revision == menu_revision_) return;
+  menu_revision_ = revision;
   f.ActiveTexture(GL_TEXTURE0);
   upload_tex(menu_tex_, w, h, pixels);
 }

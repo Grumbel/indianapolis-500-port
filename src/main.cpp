@@ -828,7 +828,7 @@ private:
       if (!write_eyes(pf, req.path, req.yaw, req.pitch, req.roll))
         fprintf(stderr, "indy89: cannot write %s\n", req.path.c_str());
     } else {
-      gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
+      send_menu();
       const game::Snapshot snap = pf.timeline.at(req.smooth);
       if (!write_ppm(req.path, gl_->picture(pf.frame, pf.timeline.empty() ? nullptr : &snap, look(), window(), req.w, req.h),
                      req.w, req.h, 1))
@@ -1188,7 +1188,7 @@ private:
       stat_size_ = true;
       fprintf(stderr, "stats: opengl picture %dx%d, msaa %d\n", w, h, opt_.msaa);
     }
-    gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
+    send_menu();
     const game::Snapshot now = pf.timeline.at(settings_.smooth, ahead);
     const uint64_t t0 = opt_.stats ? mono_ns() : 0;
     gl_->draw(pf.frame, settings_.new_view && !pf.timeline.empty() ? &now : nullptr, look(), window(ahead), w, h);
@@ -1214,7 +1214,7 @@ private:
         fprintf(stderr, "stats: opengl picture %dx%d, msaa %d\n", w, h, opt_.msaa);
       }
       capture_frame(m_, *scene_, scratch_frame_);
-      gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
+      send_menu();
       const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
       const uint64_t t0 = opt_.stats ? mono_ns() : 0;
       gl_->draw(scratch_frame_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look(), window(ahead), w, h);
@@ -1291,14 +1291,14 @@ private:
   }
 
   void prepare_eyes(const PublishedFrame& pf, double ahead) {
-    gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
+    send_menu();
     const game::Snapshot now = pf.timeline.at(settings_.smooth, ahead);
     gl_->prepare(pf.frame, settings_.new_view && !pf.timeline.empty() ? &now : nullptr, look());
   }
 
   void prepare_eyes(double ahead) {
     capture_frame(m_, *scene_, scratch_frame_);
-    gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
+    send_menu();
     const game::Snapshot now = timeline_.at(settings_.smooth, ahead);
     gl_->prepare(scratch_frame_, settings_.new_view && !timeline_.empty() ? &now : nullptr, look());
   }
@@ -1657,6 +1657,11 @@ private:
       }
     }
     return pad::button_name(which);
+  }
+
+  void send_menu() {
+    const uint32_t* pixels = menu_.open() ? draw_menu().data() : nullptr;
+    gl_->set_menu(pixels, Menu::W, Menu::H, menu_.revision());
   }
 
   const std::vector<uint32_t>& draw_menu() {
@@ -2887,7 +2892,7 @@ private:
         }
 #endif
         capture_frame(m_, *scene_, scratch_frame_);
-        gl_->set_menu(menu_.open() ? draw_menu().data() : nullptr, Menu::W, Menu::H);
+        send_menu();
         const game::Snapshot now = timeline_.at(smooth);
         if (!write_ppm(arg(0), gl_->picture(scratch_frame_, timeline_.empty() ? nullptr : &now, look(), window(), w, h), w, h, 1))
           fprintf(stderr, "indy89: cannot write %s\n", arg(0).c_str());
