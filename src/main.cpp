@@ -217,7 +217,7 @@ void usage(FILE* out) {
           "  --skip-intro       go straight to the game's menu this time; \"Skip intro\"\n"
           "                     in the menu keeps the choice\n"
           "  --scale N          window size, N x 320x240 (default 3)\n"
-          "  --fullscreen       start in full screen (toggle: F11 or Alt+Return)\n"
+          "  -f, --fullscreen   start in full screen (toggle: F11 or Alt+Return)\n"
           "  --no-opengl        show only the original's picture\n"
           "  --opengl           use OpenGL also without a window\n"
           "  --vr               start in a headset (OpenXR, see docs/vr.md); the menu can turn it on or to auto\n"
@@ -227,7 +227,8 @@ void usage(FILE* out) {
           "                     (default: $XDG_STATE_HOME/indy89)\n"
           "  --show-paths       print these directories and exit\n"
           "  --no-save          discard changes to the disk\n"
-          "  --version          print the version and exit\n"
+          "  -h, --help         print this and exit\n"
+          "  -v, --version      print the version and exit\n"
           "\n"
           "Testing:\n"
           "  --headless         no window and no sound, as fast as possible\n"
@@ -3271,7 +3272,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
     else if (a == "--disk-speed") opt.machine.disk_speed = number();
     else if (a == "--scale") opt.scale = std::min(number(), 16);
     else if (a == "--skip-intro") opt.skip_intro = true;
-    else if (a == "--fullscreen") opt.fullscreen = true;
+    else if (a == "-f" || a == "--fullscreen") opt.fullscreen = true;
     else if (a == "--vr") opt.vr = true;
     else if (a == "--opengl") opt.opengl = 1;
     else if (a == "--no-opengl") opt.opengl = 0;
@@ -3306,7 +3307,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   if (opt.show_paths) {
-    user_dirs_show();
+    user_dirs_show(stdout);
     return 0;
   }
   if (opt.disk.empty()) {
