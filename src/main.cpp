@@ -26,6 +26,7 @@
 #include "script.hpp"
 #include "settings.hpp"
 #include "slots.hpp"
+#include "startup_report.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -927,31 +928,32 @@ private:
   }
 
   void print_startup_info() const {
-    printf("%s %s\n", TITLE, INDY89_VERSION);
-    printf("  disk:        %s (crc32 %08x)\n", opt_.disk.c_str(), store_.checksum());
+    report_program("indy89", INDY89_VERSION);
+    user_dirs_show(stderr);
+    fprintf(stderr, "  disk:        %s (crc32 %08x)\n", opt_.disk.c_str(), store_.checksum());
     if (!opt_.save)
-      printf("  save disk:   disabled (--no-save)\n");
+      fprintf(stderr, "  save disk:   disabled (--no-save)\n");
     else if (store_.save_path().empty())
-      printf("  save disk:   disabled (no save directory)\n");
+      fprintf(stderr, "  save disk:   disabled (no save directory)\n");
     else
-      printf("  save disk:   %s (%s)\n", store_.save_path().string().c_str(),
+      fprintf(stderr, "  save disk:   %s (%s)\n", store_.save_path().string().c_str(),
              store_.loaded_save() ? "loaded" : "new, written on change");
     if (store_.dir().empty())
-      printf("  save dir:    none (no home directory)\n");
+      fprintf(stderr, "  save dir:    none (no home directory)\n");
     else
-      printf("  save dir:    %s\n", store_.dir().string().c_str());
+      fprintf(stderr, "  save dir:    %s\n", store_.dir().string().c_str());
     if (store_.states_dir().empty())
-      printf("  savestates:  none (no home directory)\n");
+      fprintf(stderr, "  savestates:  none (no home directory)\n");
     else
-      printf("  savestates:  %s\n", store_.states_dir().string().c_str());
+      fprintf(stderr, "  savestates:  %s\n", store_.states_dir().string().c_str());
     if (opt_.headless)
-      printf("  config:      disabled (headless)\n");
+      fprintf(stderr, "  config:      disabled (headless)\n");
     else if (settings_path_.empty())
-      printf("  config:      none (no home directory)\n");
+      fprintf(stderr, "  config:      none (no home directory)\n");
     else
-      printf("  config:      %s (%s)\n", settings_path_.string().c_str(),
+      fprintf(stderr, "  config:      %s (%s)\n", settings_path_.string().c_str(),
              settings_loaded_ ? "loaded" : "defaults");
-    printf("  system:      %s (%.2f Hz), cpu %dx, disk %dx\n",
+    fprintf(stderr, "  system:      %s (%.2f Hz), cpu %dx, disk %dx\n",
            opt_.machine.video == amiga::Video::PAL ? "PAL" : "NTSC", m_.frames_per_second(),
            settings_.cpu_speed, opt_.machine.disk_speed);
     if (gl_) {
@@ -966,31 +968,34 @@ private:
       const char* where = "";
 #endif
       if (opt_.msaa > 1)
-        printf("  renderer:    %s%s, MSAA %dx\n", gl_api, where, opt_.msaa);
+        fprintf(stderr, "  renderer:    %s%s, MSAA %dx\n", gl_api, where, opt_.msaa);
       else
-        printf("  renderer:    %s%s, no MSAA\n", gl_api, where);
+        fprintf(stderr, "  renderer:    %s%s, no MSAA\n", gl_api, where);
     } else {
-      printf("  renderer:    %s\n", opt_.headless ? "none (headless)" : "software (original picture)");
+      fprintf(stderr, "  renderer:    %s\n", opt_.headless ? "none (headless)" : "software (original picture)");
     }
-    if (vr_) printf("  headset:     %s (OpenXR)\n", vr_->description().c_str());
+    if (vr_) fprintf(stderr, "  headset:     %s (OpenXR)\n", vr_->description().c_str());
     if (opt_.headless)
-      printf("  audio:       disabled (headless)\n");
+      fprintf(stderr, "  audio:       disabled (headless)\n");
     else if (audio_)
-      printf("  audio:       %d Hz stereo\n", AUDIO_RATE);
+      fprintf(stderr, "  audio:       %d Hz stereo\n", AUDIO_RATE);
     else
-      printf("  audio:       none\n");
+      fprintf(stderr, "  audio:       none\n");
     if (opt_.skip_intro || settings_.skip_intro)
-      printf("  skip intro:  on (%s)\n", opt_.skip_intro ? "--skip-intro" : "config");
-    if (!opt_.script.empty()) printf("  script:      %s\n", opt_.script.c_str());
-    if (!opt_.wav.empty()) printf("  wav:         %s\n", opt_.wav.c_str());
-    if (opt_.frames >= 0) printf("  frames:      %ld\n", opt_.frames);
+      fprintf(stderr, "  skip intro:  on (%s)\n", opt_.skip_intro ? "--skip-intro" : "config");
+    if (!opt_.script.empty()) fprintf(stderr, "  script:      %s\n", opt_.script.c_str());
+    if (!opt_.wav.empty()) fprintf(stderr, "  wav:         %s\n", opt_.wav.c_str());
+    if (opt_.frames >= 0) fprintf(stderr, "  frames:      %ld\n", opt_.frames);
     if (!opt_.headless) {
-      printf("  controls:    F12 menu, F11/Alt+Return fullscreen");
-      if (gl_) printf(", Alt+G original/OpenGL");
-      if (vr_) printf(", Ctrl+R recenter VR");
-      printf("\n");
+      fprintf(stderr, "  controls:    F12 menu, F11/Alt+Return fullscreen");
+      if (gl_) fprintf(stderr, ", Alt+G original/OpenGL");
+      if (vr_) fprintf(stderr, ", Ctrl+R recenter VR");
+      fprintf(stderr, "\n");
     }
-    fflush(stdout);
+    
+    if (win_) report_video(win_);
+    if (ren_) report_renderer(ren_);
+    if (audio_) report_audio(SDL_GetAudioStreamDevice(audio_));
   }
 
   void print_stats() const {
@@ -2467,6 +2472,7 @@ private:
     if (is_pad) {
       pad_ = SDL_OpenGamepad(id);
       if (!pad_) { wheel_ = false; return; }
+      report_gamepad(pad_);
       id_ = SDL_GetJoystickID(SDL_GetGamepadJoystick(pad_));
     } else {
       joy_ = SDL_OpenJoystick(id);
