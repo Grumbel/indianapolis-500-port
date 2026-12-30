@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> -->
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>indy89</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Indianapolis 500: Spec-89</name>
+  <summary>Drive the Indianapolis 500 of 1989</summary>
+  <developer id="org.grumbel">
+    <name>Ingo Ruhnke</name>
+  </developer>
+  <description>
+    <p>Runs the Amiga game Indianapolis 500: The Simulation with high resolution, smooth motion, a 3D cockpit and virtual reality.</p>
+    <p>The game is not included.</p>
+  </description>
+  <launchable type="desktop-id">indy89.desktop</launchable>
+  <url type="homepage">https://github.com/indy89/indy89</url>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>gamepad</control>
+  </supports>
+</component>

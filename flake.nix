@@ -38,6 +38,7 @@
             indy89-wasm = wasm.indy89Wasm;
           };
         };
+        launcher = import ./nix/launcher.nix { inherit pkgs; game = "indy89"; };
         indy89 = pkgs.stdenv.mkDerivation {
           pname = "indy89";
           inherit version;
@@ -46,6 +47,7 @@
           buildInputs = [ pkgs.sdl3 pkgs.zlib pkgs.openxr-loader pkgs.openvr ];
           cmakeFlags = [ "-DPROJECT_VERSION_FULL=${version}" ];
           doCheck = true;
+          postInstall = launcher.install;
           # SteamVR's runtime looks for these by name (src/gl/vr.cpp).
           postFixup = "patchelf --add-rpath ${runtimeLibraries} $out/bin/indy89";
           meta = {

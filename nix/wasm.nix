@@ -86,6 +86,7 @@ let
     installPhase = ''
       runHook preInstall
       cmake --install build
+      cp --no-preserve=mode ${../data/icons/indy89-64.png} $out/icon.png
       runHook postInstall
     '';
     dontStrip = true;

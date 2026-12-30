@@ -108,6 +108,9 @@ if(INDY89_GLES)
   message(STATUS "OpenGL ES 3.0")
 endif()
 if(WIN32)
+  enable_language(RC)
+  configure_file(mk/windows/indy89.rc.in indy89.rc @ONLY)
+  target_sources(indy89 PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/indy89.rc)
   # A console program, so a missing disk is reported. The GCC runtime linked
   # in; SDL3.dll still has to sit beside the exe.
   target_compile_definitions(indy89 PRIVATE _WIN32_WINNT=0x0601) # Windows 7 and later

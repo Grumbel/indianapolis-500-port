@@ -232,6 +232,7 @@ let
       cp ${source}/LICENSES/GPL-3.0-or-later.txt $out/indy89/LICENSE.txt
       cp ${source}/mk/r36s/Indy89.sh $out/Indy89.sh
       chmod +x $out/Indy89.sh
+      cp ${../data/icons/indy89-256.png} $out/indy89/cover.png
       substitute ${source}/mk/r36s/port.json $out/port.json --subst-var-by version ${version}
       cp ${source}/mk/r36s/README.md $out/README.md
     '';

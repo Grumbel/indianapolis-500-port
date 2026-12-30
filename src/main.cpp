@@ -13,6 +13,7 @@
 #endif
 
 #include "amiga/machine.hpp"
+#include "app_icon.h"
 #include "game/controls.hpp"
 #include "game/scene.hpp"
 #include "game/timeline.hpp"
@@ -462,6 +463,7 @@ private:
   bool open_window(SDL_WindowFlags flags) {
     win_ = SDL_CreateWindow(TITLE, 320 * opt_.scale, 240 * opt_.scale, flags);
     if (!win_) return sdl_error("SDL_CreateWindow");
+    app_icon_set(win_);
     ren_ = SDL_CreateRenderer(win_, nullptr);
     if (!ren_) return sdl_error("SDL_CreateRenderer");
     // 320x200 fills a 4:3 screen on an NTSC monitor.
@@ -505,6 +507,7 @@ private:
       if (win_) context_ = SDL_GL_CreateContext(win_);
     }
     if (!win_) return sdl_error("SDL_CreateWindow");
+    app_icon_set(win_);
     if (!context_) return sdl_error(
 #ifdef INDY89_GLES
         "OpenGL ES 3.0"
@@ -3216,6 +3219,7 @@ int missing_disk(const Options& opt) {
   const SDL_WindowFlags flags = opt.fullscreen ? SDL_WINDOW_FULLSCREEN : SDL_WindowFlags(0);
   w.win = SDL_CreateWindow(TITLE, 320 * opt.scale, 240 * opt.scale, flags);
   if (!w.win) { fprintf(stderr, "indy89: SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+  app_icon_set(w.win);
   w.ren = SDL_CreateRenderer(w.win, nullptr);
   if (!w.ren) { fprintf(stderr, "indy89: SDL_CreateRenderer: %s\n", SDL_GetError()); return 1; }
   SDL_SetRenderLogicalPresentation(w.ren, Menu::W, Menu::H, SDL_LOGICAL_PRESENTATION_LETTERBOX);
@@ -3319,6 +3323,7 @@ int main(int argc, char** argv) {
     user_dirs_show(stdout);
     return 0;
   }
+  SDL_SetAppMetadata(TITLE, INDY89_VERSION, "indy89");
   if (opt.disk.empty()) {
     std::error_code ec;
     const fs::path dir = fs::current_path(ec);
