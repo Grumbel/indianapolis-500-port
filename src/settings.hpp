@@ -24,7 +24,7 @@ struct Settings {
   int mirrors = 1;      // draw them with OpenGL, too
   int widescreen = 1;   // the 3D view fills wide windows
   int fov = 90;         // degrees across the 4:3 picture, outside a headset
-  int cockpit = 0;      // in the window: 0 = the original's picture, 1 = 3D
+  int cockpit = 1;      // in the window: 0 = the original's picture, 1 = 3D
 #if defined(INDY89_GLES) && !defined(__EMSCRIPTEN__)
   int cpu_speed = 4;    // what an R36S can do in time
 #else

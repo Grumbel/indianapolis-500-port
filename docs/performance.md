@@ -12,7 +12,7 @@ stands (first number) and one in the turn. `--stats` prints these numbers.
 | | before | pictures per second | later than one refresh |
 |---|---:|---:|---:|
 | this device's settings: 3D cockpit, no OpenGL mirrors, flat light | 13 | 77.1, 76.8 | 2 and 3 of about 575 |
-| the menu's defaults, with the processor at 8x: original cockpit, mirrors, smooth light, haze | 9 | 75.6, 77.0 | 12 and 1 of about 585 |
+| the menu's defaults at that time, with the processor at 8x: original cockpit, mirrors, smooth light, haze | 9 | 75.6, 77.0 | 12 and 1 of about 585 |
 | everything: 3D cockpit, real mirrors, smooth light, haze | | 57.2, 64.1 | 109 of 438, 85 of 489 |
 
 The emulated processor's speed ("Processor" in the menu) costs the emulation's

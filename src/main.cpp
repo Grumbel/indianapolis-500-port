@@ -193,7 +193,7 @@ struct Options {
   std::string disk, script, wav;
   bool show_paths = false;
   int scale = 3, cpu_speed = 0;
-  bool fullscreen = false, headless = false, save = true, skip_intro = false, vr = false, stats = false;
+  bool fullscreen = false, original = false, headless = false, save = true, skip_intro = false, vr = false, stats = false;
 #if defined(INDY89_GLES) && !defined(__EMSCRIPTEN__)
   bool handheld = true;  // see gl::Renderer
 #else
@@ -219,6 +219,7 @@ void usage(FILE* out) {
           "                     in the menu keeps the choice\n"
           "  --scale N          window size, N x 320x240 (default 3)\n"
           "  -f, --fullscreen   start in full screen (toggle: F11 or Alt+Return)\n"
+          "  --original         start with the original's 3D view (Alt+G switches)\n"
           "  --no-opengl        show only the original's picture\n"
           "  --opengl           use OpenGL also without a window\n"
           "  --vr               start in a headset (OpenXR, see docs/vr.md); the menu can turn it on or to auto\n"
@@ -401,6 +402,7 @@ public:
         settings_.load(settings_path_);
       }
     }
+    if (opt_.original) settings_.new_view = 0;
     if (opt_.cpu_speed) settings_.cpu_speed = opt_.cpu_speed;
     else if (opt_.headless) settings_.cpu_speed = 1;
     apply_settings();
@@ -3279,6 +3281,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
     else if (a == "--scale") opt.scale = std::min(number(), 16);
     else if (a == "--skip-intro") opt.skip_intro = true;
     else if (a == "-f" || a == "--fullscreen") opt.fullscreen = true;
+    else if (a == "--original") opt.original = true;
     else if (a == "--vr") opt.vr = true;
     else if (a == "--opengl") opt.opengl = 1;
     else if (a == "--no-opengl") opt.opengl = 0;
