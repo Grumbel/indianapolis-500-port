@@ -15,7 +15,7 @@ if(NOT _project_version_cmake)
   message(FATAL_ERROR "VERSION must start with a numeric version, got '${PROJECT_VERSION_FULL}'")
 endif()
 
-project(indy89 VERSION ${_project_version_cmake} LANGUAGES CXX)
+project(indy89 VERSION ${_project_version_cmake} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -93,7 +93,7 @@ add_library(game STATIC
 target_link_libraries(game PUBLIC amiga)
 target_compile_options(game PRIVATE -Wall -Wextra)
 
-add_executable(indy89 src/main.cpp src/gl/renderer.cpp src/gl/vr.cpp)
+add_executable(indy89 src/main.cpp src/user_dirs.c src/gl/renderer.cpp src/gl/vr.cpp)
 target_include_directories(indy89 PRIVATE ${SDL3_INCLUDE_DIRS})
 target_compile_options(indy89 PRIVATE -Wall -Wextra)
 target_compile_definitions(indy89 PRIVATE INDY89_VERSION="${PROJECT_VERSION_FULL}")

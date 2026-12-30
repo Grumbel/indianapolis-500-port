@@ -113,7 +113,7 @@
       document.getElementById('picker').hidden = true;
       document.getElementById('help').style.display = 'none';
       statusElement.textContent = '';
-      Module.callMain(['--save-dir', '/data', path]);
+      Module.callMain([path]);
       document.getElementById('canvas').focus();
     }
 
@@ -130,8 +130,8 @@
 
     function prepareEnv() {
       // Settings and the disk copy both live under the IDBFS mount.
-      ENV.XDG_CONFIG_HOME = '/data';
-      ENV.XDG_DATA_HOME = '/data';
+      ENV.XDG_CONFIG_HOME = '/data/config';
+      ENV.XDG_STATE_HOME = '/data/state';
     }
 
     function mountData() {

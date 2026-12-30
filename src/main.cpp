@@ -189,7 +189,8 @@ struct ShotRequest {
 
 struct Options {
   amiga::Machine::Config machine;
-  std::string disk, script, wav, save_dir;
+  std::string disk, script, wav;
+  bool show_paths = false;
   int scale = 3, cpu_speed = 0;
   bool fullscreen = false, headless = false, save = true, skip_intro = false, vr = false, stats = false;
 #if defined(INDY89_GLES) && !defined(__EMSCRIPTEN__)
@@ -221,8 +222,10 @@ void usage(FILE* out) {
           "  --opengl           use OpenGL also without a window\n"
           "  --vr               start in a headset (OpenXR, see docs/vr.md); the menu can turn it on or to auto\n"
           "  --msaa N           antialiasing samples (1-16, default 8)\n"
-          "  --save-dir DIR     where changes to the disk and savestates are kept\n"
-          "                     (default: $XDG_DATA_HOME/indy89)\n"
+          "  --config-dir DIR   where settings are kept (default: $XDG_CONFIG_HOME/indy89)\n"
+          "  --state-dir DIR    where changes to the disk and savestates are kept\n"
+          "                     (default: $XDG_STATE_HOME/indy89)\n"
+          "  --show-paths       print these directories and exit\n"
           "  --no-save          discard changes to the disk\n"
           "  --version          print the version and exit\n"
           "\n"
@@ -290,13 +293,13 @@ public:
       return false;
     }
     checksum_ = uint32_t(crc32(0, image.data(), uInt(image.size())));
-    dir_ = opt.save_dir.empty() ? user_dir("XDG_DATA_HOME", ".local/share") : fs::path(opt.save_dir);
+    dir_ = user_path(USER_STATE);
     if (dir_.empty()) return true;
     char name[32];
     snprintf(name, sizeof name, "disk-%08x", checksum_);
-    states_ = dir_ / "states" / name;
+    states_ = dir_ / "savestates" / name;
     if (!opt.save) return true;
-    path_ = dir_ / (std::string(name) + ".adf");
+    path_ = dir_ / "files" / (std::string(name) + ".adf");
     if (!fs::exists(path_)) return true;
     std::vector<uint8_t> saved = amiga::load_disk_image(path_.string(), error);
     if (saved.empty()) {
@@ -388,7 +391,7 @@ public:
     }
     use_gl_ = opt_.opengl < 0 ? !opt_.headless : opt_.opengl != 0;
     if (!opt_.headless) {
-      const fs::path dir = user_dir("XDG_CONFIG_HOME", ".config");
+      const fs::path dir = user_path(USER_CONFIG);
       if (!dir.empty()) {
         settings_path_ = dir / "settings.conf";
         std::error_code ec;
@@ -935,8 +938,7 @@ private:
     if (store_.dir().empty())
       printf("  save dir:    none (no home directory)\n");
     else
-      printf("  save dir:    %s%s\n", store_.dir().string().c_str(),
-             opt_.save_dir.empty() ? "" : " (--save-dir)");
+      printf("  save dir:    %s\n", store_.dir().string().c_str());
     if (store_.states_dir().empty())
       printf("  savestates:  none (no home directory)\n");
     else
@@ -1244,7 +1246,7 @@ private:
   // until the headset wants a picture. False if the window should be drawn
   // as usual. Auto draws that window while the headset is off.
   bool vr_picture(const PublishedFrame& pf, double ahead) {
-    if (!vr_) return false;
+    if (!vr_ || headset_ended()) return false;
     gl::Eye eyes[2];
     switch (vr_->begin_frame(eyes, headset_ == HeadsetMode::Auto)) {
       case gl::Vr::Step::Idle: return false;
@@ -1268,7 +1270,7 @@ private:
   }
 
   bool vr_picture(double ahead) {
-    if (!vr_) return false;
+    if (!vr_ || headset_ended()) return false;
     gl::Eye eyes[2];
     switch (vr_->begin_frame(eyes, headset_ == HeadsetMode::Auto)) {
       case gl::Vr::Step::Idle: return false;
@@ -1506,6 +1508,15 @@ private:
   // Recentering belongs to the headset view. Auto leaves Ctrl+R and the
   // stick click alone while the window is showing.
   bool vr_controls() const { return vr_ && (headset_ != HeadsetMode::Auto || vr_->worn()); }
+
+  // Switches it off when the runtime has quit. The game goes on in the window.
+  bool headset_ended() {
+    if (!vr_->ended()) return false;
+    fprintf(stderr, "indy89: headset: the runtime has ended\n");
+    set_headset(HeadsetMode::Off);
+    menu_.message = "The headset has ended";
+    return true;
+  }
 
   void note_auto_view(bool in_headset) {
     if (headset_ != HeadsetMode::Auto || auto_in_headset_ == in_headset) return;
@@ -3254,7 +3265,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
       return int(n);
     };
     if (a == "-h" || a == "--help") { usage(stdout); std::exit(0); }
-    else if (a == "--version") { std::printf("indy89 %s\n", INDY89_VERSION); std::exit(0); }
+    else if (a == "-v" || a == "--version") { std::printf("indy89 %s\n", INDY89_VERSION); std::exit(0); }
     else if (a == "--pal") opt.machine.video = amiga::Video::PAL;
     else if (a == "--cpu-speed") opt.cpu_speed = std::min(number(), amiga::MAX_CPU_SPEED);
     else if (a == "--disk-speed") opt.machine.disk_speed = number();
@@ -3265,7 +3276,8 @@ bool parse_args(int argc, char** argv, Options& opt) {
     else if (a == "--opengl") opt.opengl = 1;
     else if (a == "--no-opengl") opt.opengl = 0;
     else if (a == "--msaa") opt.msaa = std::min(number(), 16);
-    else if (a == "--save-dir") opt.save_dir = value();
+    else if (a == "--config-dir" || a == "--state-dir") user_dirs_option(a.c_str(), value().c_str());
+    else if (a == "--show-paths") opt.show_paths = true;
     else if (a == "--no-save") opt.save = false;
     else if (a == "--headless") opt.headless = true;
     else if (a == "--script") opt.script = value();
@@ -3287,10 +3299,15 @@ int main(int argc, char** argv) {
   // A side process. It must not open the game: OpenVR in this process is
   // the headset session, and a second init makes SteamVR drop the headset.
   if (argc > 1 && std::strcmp(argv[1], "--openvr-wear") == 0) return gl::openvr_wear_report();
+  user_dirs_init("indy89");
   Options opt;
   if (!parse_args(argc, argv, opt)) {
     usage(stderr);
     return 2;
+  }
+  if (opt.show_paths) {
+    user_dirs_show();
+    return 0;
   }
   if (opt.disk.empty()) {
     std::error_code ec;

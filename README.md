@@ -150,12 +150,12 @@ looked up in the original manual. The `[a]` and `[a2]` dumps take any answer.
 ## Saving
 
 **Savestates**: "Save state" and "Load state" in the menu, ten slots with date
-and picture, kept per disk in `$XDG_DATA_HOME/indy89/states/`. They do
+and picture, kept per disk in `$XDG_STATE_HOME/indy89/savestates/`. They do
 not contain the disk: loading one keeps what the game saved in the meantime.
 
 The game saves to its own disk. The image you pass is never modified; changes
-go to a copy in `$XDG_DATA_HOME/indy89/` (usually
-`~/.local/share/indy89/`), which is used from then on. Delete it to
+go to a copy in `$XDG_STATE_HOME/indy89/files/` (usually
+`~/.local/state/indy89/files/`), which is used from then on. Delete it to
 return to the original disk.
 
 ## Other systems

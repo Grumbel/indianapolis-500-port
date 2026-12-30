@@ -72,6 +72,7 @@ struct Functions {
   PFNGLFRAMEBUFFERTEXTURE2DPROC FramebufferTexture2D;
   PFNGLBLITFRAMEBUFFERPROC BlitFramebuffer;
   decltype(&::glDisable) Disable;
+  decltype(&::glGetError) GetError;
   bool load() {
     bool all = true;
     auto get = [&all](auto& f, const char* name) {
@@ -84,7 +85,12 @@ struct Functions {
     get(FramebufferTexture2D, "glFramebufferTexture2D");
     get(BlitFramebuffer, "glBlitFramebuffer");
     get(Disable, "glDisable");
+    get(GetError, "glGetError");
     return all;
+  }
+  // SteamVR takes errors that are already there for its own.
+  void forget_errors() const {
+    for (int i = 0; i < 64 && GetError() != GL_NO_ERROR; ++i) {}
   }
 } f;
 
@@ -302,7 +308,7 @@ struct Vr::Impl {
   XrSession session = XR_NULL_HANDLE;
   XrSpace space = XR_NULL_HANDLE;
   XrEnvironmentBlendMode blend = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-  bool running = false, frame_begun = false;
+  bool running = false, ended = false, frame_begun = false;
   bool presence_ext = false, user_present = true;
   Wear wear;
   XrSessionState session_state = XR_SESSION_STATE_UNKNOWN;
@@ -368,7 +374,7 @@ std::string Vr::Impl::init() {
 #if defined(_WIN32)
       return std::string("the OpenXR runtime does not support ") + name;
 #else
-      return std::string("the OpenXR runtime does not support ") + name + (use_glx ? "" : "; try SDL_VIDEODRIVER=x11");
+      return std::string("the OpenXR runtime does not support ") + name + (use_glx ? "" : ", which a Wayland window needs; update it");
 #endif
   const bool presence_available = std::any_of(extensions.begin(), extensions.end(), [](const auto& e) {
     return !strcmp(e.extensionName, XR_EXT_USER_PRESENCE_EXTENSION_NAME);
@@ -423,6 +429,7 @@ std::string Vr::Impl::init() {
   session_info.next = use_glx ? static_cast<const void*>(&glx) : static_cast<const void*>(&egl);
 #endif
   session_info.systemId = system;
+  f.forget_errors();
   r = xrCreateSession(instance, &session_info, &session);
   if (XR_FAILED(r)) { session = XR_NULL_HANDLE; return error("xrCreateSession", r); }
   XrReferenceSpaceCreateInfo space_info{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
@@ -448,6 +455,7 @@ std::string Vr::Impl::init() {
     ci.sampleCount = ci.faceCount = ci.arraySize = ci.mipCount = 1;
     ci.width = uint32_t(w);
     ci.height = uint32_t(h);
+    f.forget_errors();
     r = xrCreateSwapchain(session, &ci, &chain[i]);
     if (XR_SUCCEEDED(r)) r = xrEnumerateSwapchainImages(chain[i], 0, &n, nullptr);
     if (XR_SUCCEEDED(r)) {
@@ -467,8 +475,9 @@ std::string Vr::Impl::init() {
 void Vr::Impl::poll() {
   wear.poll();
   XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
-  while (xrPollEvent(instance, &event) == XR_SUCCESS) {
-    if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) running = false;
+  XrResult result;
+  while ((result = xrPollEvent(instance, &event)) == XR_SUCCESS) {
+    if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) { running = false; ended = true; }
     if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING &&
         reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event).referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
       seat = {};  // recentered with the runtime's own means
@@ -491,9 +500,14 @@ void Vr::Impl::poll() {
         xrEndSession(session);
       } else if (change.state == XR_SESSION_STATE_EXITING || change.state == XR_SESSION_STATE_LOSS_PENDING) {
         running = false;  // the game goes on in the window
+        ended = true;
       }
     }
     event = {XR_TYPE_EVENT_DATA_BUFFER};
+  }
+  if (XR_FAILED(result)) { // It has crashed.
+    running = false;
+    ended = true;
   }
 }
 
@@ -517,6 +531,7 @@ void Vr::Impl::end(bool show) {
   info.environmentBlendMode = blend;
   info.layerCount = show ? 1 : 0;
   info.layers = show ? &layers : nullptr;
+  f.forget_errors();
   xrEndFrame(session, &info);
 }
 
@@ -569,6 +584,7 @@ Vr::Step Vr::begin_frame(Eye eyes[2], bool window_when_off) {
   XrFrameState state{XR_TYPE_FRAME_STATE};
   if (XR_FAILED(xrWaitFrame(s.session, &wait, &state))) return Step::Idle;
   XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};
+  f.forget_errors();
   if (XR_FAILED(xrBeginFrame(s.session, &begin))) return Step::Idle;
   s.frame_begun = true;
   s.display_time = state.predictedDisplayTime;
@@ -610,11 +626,13 @@ void Vr::submit(int eye, unsigned framebuffer) {
     f.FramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
   }
   XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+  f.forget_errors();
   xrReleaseSwapchainImage(s.chain[eye], &release);
 }
 
 void Vr::end_frame() { p_->end(true); }
 bool Vr::worn() const { return p_->worn(); }
+bool Vr::ended() const { return p_->ended; }
 
 int openvr_wear_report() {
 #if defined(INDY89_OPENVR) && !defined(_WIN32)
@@ -678,6 +696,7 @@ Vr::Step Vr::begin_frame(Eye*, bool) { return Step::Idle; }
 void Vr::submit(int, unsigned) {}
 void Vr::end_frame() {}
 bool Vr::worn() const { return false; }
+bool Vr::ended() const { return false; }
 int openvr_wear_report() { return 1; }
 int Vr::width() const { return 0; }
 int Vr::height() const { return 0; }

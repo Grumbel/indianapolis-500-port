@@ -27,8 +27,8 @@ cd "$GAMEDIR" || exit 1
 # put one when the folder has neither.
 
 mkdir -p "$GAMEDIR/conf"
-export XDG_CONFIG_HOME="$GAMEDIR/conf"
-export XDG_DATA_HOME="$GAMEDIR/conf"
+export XDG_CONFIG_HOME="$GAMEDIR/conf/config"
+export XDG_STATE_HOME="$GAMEDIR/conf/state"
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}"
@@ -60,6 +60,6 @@ restore_governors() {
 trap restore_governors EXIT
 for ((i = 0; i < ${#governors[@]}; i += 2)); do set_governor "${governors[i]}" performance; done
 
-./indy89 --fullscreen --msaa 4 --save-dir "$GAMEDIR/conf"
+./indy89 --fullscreen --msaa 4
 restore_governors
 pm_finish

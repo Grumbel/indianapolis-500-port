@@ -123,8 +123,9 @@ let
     drive. F12 opens the port menu, F11 switches to fullscreen.
 
     Changes to the disk and savestates are kept in
-    %LOCALAPPDATA%\\indy89. Settings are kept in
-    %APPDATA%\\indy89.
+    %APPDATA%\\indy89\\state, settings in %APPDATA%\\indy89\\config. To keep
+    everything here instead, create a folder named userdata next to
+    indy89.exe, and take it along to a new version.
 
     Licence: GPL-3.0-or-later (COPYING.txt).
     Source: https://github.com/Grumbel/indianapolis-500-port
