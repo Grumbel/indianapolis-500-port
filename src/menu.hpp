@@ -31,12 +31,6 @@ struct MenuHint {
   std::string label;
 };
 
-// One paragraph of a notice card. An empty string is a blank line.
-struct NoticeText {
-  std::string text;
-  uint32_t color = 0xFFC8D2E2;
-};
-
 struct MenuItem {
   std::string text;
   std::function<std::string()> value = {};  // shown on the right
@@ -209,44 +203,6 @@ public:
     }
 
     if (show_hints) draw_hints(top + card_h + HINT_GAP, HINT_H, CARD_W);
-    return pixels_;
-  }
-
-  // Full-screen card for a message with no game behind it. W x H, ARGB.
-  const std::vector<uint32_t>& draw_notice(const std::string& title, const std::vector<NoticeText>& paragraphs) {
-    shown_.clear();
-    ++revision_;
-    pixels_.assign(size_t(W * H), 0xFF0D131E);
-    constexpr int CARD_W = 780, X = (W - CARD_W) / 2, RADIUS = 16;
-    constexpr int HEADER_H = 54, PAD_X = 28, PAD_Y = 22;
-    constexpr int MAX_W = CARD_W - PAD_X * 2;
-    const int line_h = menu_font::body::HEIGHT;
-
-    struct Row { std::string text; uint32_t color; bool blank; };
-    std::vector<Row> rows;
-    for (const NoticeText& p : paragraphs) {
-      if (p.text.empty()) { rows.push_back({"", 0, true}); continue; }
-      for (const std::string& line : wrap_text(menu_font::body::FONT, p.text, MAX_W))
-        rows.push_back({line, p.color, false});
-    }
-
-    int body_h = 0;
-    for (const Row& r : rows) body_h += r.blank ? line_h / 2 : line_h;
-    const int card_h = HEADER_H + PAD_Y + body_h + PAD_Y;
-    const int top = std::max(14, (H - card_h) / 2);
-
-    draw_shadow(X, top, CARD_W, card_h, RADIUS, 14, 6);
-    draw_round_rect_vgrad(X, top, CARD_W, card_h, RADIUS, 0xEA141C2B, 0xEE0D131E);
-    draw_header(X, top, CARD_W, HEADER_H, RADIUS);
-    draw_round_rect_border(X, top, CARD_W, card_h, RADIUS, 1.25f, 0x883A4C6A);
-    print(X + PAD_X, text_top(menu_font::title::FONT, top, HEADER_H, 18), menu_font::title::FONT, title, 0xFFFFFFFF);
-
-    int y = top + HEADER_H + PAD_Y;
-    for (const Row& r : rows) {
-      if (!r.blank)
-        print(X + PAD_X, text_top(menu_font::body::FONT, y, line_h, 15), menu_font::body::FONT, r.text, r.color);
-      y += r.blank ? line_h / 2 : line_h;
-    }
     return pixels_;
   }
 

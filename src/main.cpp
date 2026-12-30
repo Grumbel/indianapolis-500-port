@@ -14,6 +14,7 @@
 
 #include "amiga/machine.hpp"
 #include "app_icon.h"
+#include "game_data.h"
 #include "game/controls.hpp"
 #include "game/scene.hpp"
 #include "game/timeline.hpp"
@@ -3169,94 +3170,53 @@ std::vector<fs::path> disks_in(const fs::path& dir) {
   return found;
 }
 
-bool dismiss_notice(const SDL_Event& e) {
-  switch (e.type) {
-    case SDL_EVENT_QUIT: return true;
-    case SDL_EVENT_KEY_DOWN: return !e.key.repeat;
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: return true;
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: return true;
-    case SDL_EVENT_JOYSTICK_BUTTON_DOWN: return true;
-    case SDL_EVENT_JOYSTICK_HAT_MOTION: return e.jhat.value != SDL_HAT_CENTERED;
-    default: return false;
+// A disk that starts
+bool is_game(const char* path, void*) {
+  std::string error;
+  std::vector<uint8_t> image = amiga::load_disk_image(path, error);
+  if (image.empty()) {
+    fprintf(stderr, "indy89: %s: %s\n", path, error.c_str());
+    return false;
   }
+  return std::make_unique<amiga::Machine>(amiga::Machine::Config{})->boot(std::move(image));
 }
 
-// The folder has no ADF or ZIP. Say so on stderr, and in the window unless
-// this is a headless run.
-int missing_disk(const Options& opt) {
+// The disk in this folder or the one that was chosen before, or asks for it in
+// a window. Empty if there is none.
+std::string find_game(const Options& opt) {
   std::error_code ec;
   const fs::path dir = fs::current_path(ec);
-  const std::string where = (!ec && !dir.empty()) ? dir.string() : std::string();
-  const char* place = where.empty() ? "the folder you started the program from" : where.c_str();
-  fprintf(stderr,
-          "indy89: no game disk in this folder.\n"
-          "Put an ADF image, or a ZIP file with one inside, into\n"
-          "%s\n"
-          "and start again.\n",
-          place);
-  if (opt.headless) return 1;
-
-  SDL_SetMainReady();
-  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
-    fprintf(stderr, "indy89: SDL_Init: %s\n", SDL_GetError());
-    return 1;
-  }
-  struct Window {
-    SDL_Window* win = nullptr;
-    SDL_Renderer* ren = nullptr;
-    SDL_Texture* tex = nullptr;
-    std::vector<SDL_Gamepad*> pads;
-    std::vector<SDL_Joystick*> joys;
-    ~Window() {
-      for (SDL_Gamepad* p : pads) SDL_CloseGamepad(p);
-      for (SDL_Joystick* j : joys) SDL_CloseJoystick(j);
-      if (tex) SDL_DestroyTexture(tex);
-      if (ren) SDL_DestroyRenderer(ren);
-      if (win) SDL_DestroyWindow(win);
-      SDL_Quit();
-    }
-  } w;
-  const SDL_WindowFlags flags = opt.fullscreen ? SDL_WINDOW_FULLSCREEN : SDL_WindowFlags(0);
-  w.win = SDL_CreateWindow(TITLE, 320 * opt.scale, 240 * opt.scale, flags);
-  if (!w.win) { fprintf(stderr, "indy89: SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
-  app_icon_set(w.win);
-  w.ren = SDL_CreateRenderer(w.win, nullptr);
-  if (!w.ren) { fprintf(stderr, "indy89: SDL_CreateRenderer: %s\n", SDL_GetError()); return 1; }
-  SDL_SetRenderLogicalPresentation(w.ren, Menu::W, Menu::H, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-  w.tex = SDL_CreateTexture(w.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, Menu::W, Menu::H);
-  if (!w.tex) { fprintf(stderr, "indy89: SDL_CreateTexture: %s\n", SDL_GetError()); return 1; }
-
-  Menu menu;
-  const std::vector<NoticeText> lines = {
-      {"Put an ADF image, or a ZIP file with one inside, into this folder and start again.", 0xFFC8D2E2},
-      {},
-      {where.empty() ? std::string("the folder you started the program from") : where, 0xFFFFD45A},
-      {},
-      {"A key or a button closes this.", 0xFF8898B2},
-  };
-  const std::vector<uint32_t>& pixels = menu.draw_notice("No game disk", lines);
-  SDL_UpdateTexture(w.tex, nullptr, pixels.data(), Menu::W * 4);
-
-  auto present = [&]() {
-    SDL_SetRenderDrawColor(w.ren, 0x0D, 0x13, 0x1E, 255);
-    SDL_RenderClear(w.ren);
-    SDL_RenderTexture(w.ren, w.tex, nullptr, nullptr);
-    SDL_RenderPresent(w.ren);
-  };
-  present();
-  SDL_RaiseWindow(w.win);
-  SDL_Event e;
-  while (SDL_WaitEvent(&e)) {
-    if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
-      if (SDL_Gamepad* p = SDL_OpenGamepad(e.gdevice.which)) w.pads.push_back(p);
-    } else if (e.type == SDL_EVENT_JOYSTICK_ADDED) {
-      if (!SDL_IsGamepad(e.jdevice.which))
-        if (SDL_Joystick* j = SDL_OpenJoystick(e.jdevice.which)) w.joys.push_back(j);
-    } else if (e.type == SDL_EVENT_WINDOW_EXPOSED || e.type == SDL_EVENT_WINDOW_RESIZED) {
-      present();
-    } else if (dismiss_notice(e)) break;
-  }
-  return 1;
+  const std::vector<fs::path> disks = (!ec && !dir.empty()) ? disks_in(dir) : std::vector<fs::path>{};
+  std::vector<std::string> names;
+  for (const fs::path& disk : disks) names.push_back(disk.string());
+  std::vector<const char*> places;
+  for (const std::string& name : names) places.push_back(name.c_str());
+  places.push_back(nullptr);
+  const std::string where = dir.empty() ? "the folder you start this from" : dir.string();
+#ifdef INDY89_GLES  // Handhelds have no dialog for files.
+  const std::string hint = where;
+#else
+  const std::string hint = "Or put it into " + where + " and start again.";
+#endif
+  GameData wanted{};
+  wanted.title = TITLE;
+  wanted.expected = "Choose the disk of the Amiga game: an ADF image, or a ZIP file with one inside.";
+  wanted.hint = hint.c_str();
+  wanted.variable = "INDY89_DATA";
+  wanted.settings = user_dir(USER_CONFIG);
+  wanted.key = "game";
+  wanted.filter_name = "Disk images";
+  wanted.filter = "adf;zip;ADF;ZIP";
+#ifdef INDY89_GLES
+  wanted.no_dialog = true;
+  wanted.expected = "Put an ADF image, or a ZIP file with one inside, into this folder and start again:";
+#endif
+  wanted.fullscreen = opt.fullscreen;
+  wanted.valid = is_game;
+  char* const found = game_data_find(&wanted, places.data(), !opt.headless);
+  const std::string path = found ? found : "";
+  SDL_free(found);
+  return path;
 }
 
 bool parse_args(int argc, char** argv, Options& opt) {
@@ -3324,16 +3284,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   SDL_SetAppMetadata(TITLE, INDY89_VERSION, "indy89");
-  if (opt.disk.empty()) {
-    std::error_code ec;
-    const fs::path dir = fs::current_path(ec);
-    const std::vector<fs::path> found = (!ec && !dir.empty()) ? disks_in(dir) : std::vector<fs::path>{};
-    if (found.empty()) return missing_disk(opt);
-    if (found.size() > 1)
-      fprintf(stderr, "indy89: %zu ADF or ZIP files in this folder; using %s\n",
-              found.size(), found.front().string().c_str());
-    opt.disk = found.front().string();
-  }
+  if (opt.disk.empty() && (opt.disk = find_game(opt)).empty()) return 1;
   DiskStore store;
   std::vector<uint8_t> image;
   if (!store.open(opt, image)) return 1;

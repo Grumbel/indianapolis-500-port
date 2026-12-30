@@ -34,7 +34,8 @@ In `nix develop`, `indy89-build` builds, `indy89-run` builds and starts it and `
 the debugger; the files go to `/tmp/indy89-build` or `$INDY89_BUILD_DIR`.
 
 Put an ADF image, or a ZIP file with one inside, in the current directory.
-Passing that file on the command line works as well.
+Passing that file on the command line or in `$INDY89_DATA` works as well. If there is
+none, the port asks for it in a window and remembers it.
 
 `--help` lists the options. `--version` prints the version from the `VERSION`
 file. A Nix build of a `-dev` version appends `.<commit count>+g<short hash>`
