@@ -30,6 +30,9 @@ or, with CMake, SDL3 and zlib installed (`nix develop` provides them):
     cmake -B build && cmake --build build
     ./build/indy89
 
+In `nix develop`, `indy89-build` builds, `indy89-run` builds and starts it and `indy89-run-gdb` does so in
+the debugger; the files go to `/tmp/indy89-build` or `$INDY89_BUILD_DIR`.
+
 Put an ADF image, or a ZIP file with one inside, in the current directory.
 Passing that file on the command line works as well.
 

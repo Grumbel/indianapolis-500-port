@@ -73,6 +73,11 @@
           release-r36s = site.packages.release-r36s;
           release-wasm = site.packages.release-wasm;
         };
+        dev = import ./nix/dev-commands.nix {
+          inherit pkgs;
+          game = "indy89";
+          libraries = [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ];
+        };
         indy89Packages = pkgs.lib.filterAttrs (name: _: pkgs.lib.hasPrefix "indy89" name) packages;
       in {
         inherit packages;
@@ -82,13 +87,14 @@
         };
         # `nix flake check` builds every package named indy89*. A new one
         # is included without a hand-written list.
-        checks.default = pkgs.linkFarm "indy89-packages" indy89Packages;
+        checks = indy89Packages // import ./nix/checks.nix {
+          inherit pkgs self version;
+          programs = { indy89 = indy89; };
+        };
         devShells.default = pkgs.mkShell {
           inputsFrom = [ indy89 ];
-          shellHook = ''
-            export LD_LIBRARY_PATH=${runtimeLibraries}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
-          '';
-          packages = [ (pkgs.python3.withPackages (p: [ p.capstone ])) ];
+          inherit (dev) shellHook;
+          packages = dev.packages ++ [ (pkgs.python3.withPackages (p: [ p.capstone ])) ];
         };
       });
 }
